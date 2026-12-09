@@ -1,0 +1,510 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { z } from "zod";
+import { Prisma } from "@/generated/prisma/client";
+import { runAction, type ActionState } from "@/lib/actions";
+import { audit } from "@/lib/audit";
+import { requirePermission } from "@/lib/auth/session";
+import { encryptField } from "@/lib/crypto";
+import { db } from "@/lib/db";
+import { UserError } from "@/lib/errors";
+import { fromIsoDate } from "@/lib/format";
+import {
+  formObject,
+  isoDate,
+  optionalIsoDate,
+  optionalText,
+  positiveMoney,
+  requiredText,
+} from "@/lib/validation/common";
+
+const taxParts = z
+  .string()
+  .transform((s) => s.replace(",", "."))
+  .pipe(z.string().regex(/^\d(\.[05])?$/, "Nombre de parts invalide (ex. 1, 1.5, 2)."))
+  .refine((s) => Number(s) >= 1 && Number(s) <= 5, "Entre 1 et 5 parts.");
+
+const employeeSchema = z.object({
+  matricule: requiredText("Matricule", 30),
+  firstName: requiredText("Prénom"),
+  lastName: requiredText("Nom"),
+  gender: z.enum(["M", "F"]).optional(),
+  birthDate: optionalIsoDate,
+  birthPlace: optionalText(),
+  nationality: optionalText(60),
+  maritalStatus: z.enum(["SINGLE", "MARRIED", "DIVORCED", "WIDOWED"]).default("SINGLE"),
+  taxParts: taxParts.default("1"),
+  email: z.email("E-mail invalide.").optional(),
+  phone: optionalText(40),
+  address: optionalText(300),
+  cnpsNumber: optionalText(40),
+  hireDate: isoDate,
+  seniorityDate: optionalIsoDate,
+  exitDate: optionalIsoDate,
+  status: z.enum(["ACTIVE", "SUSPENDED", "LEFT"]).default("ACTIVE"),
+  establishmentId: z.string().optional(),
+  departmentId: z.string().optional(),
+  positionId: z.string().optional(),
+  managerId: z.string().optional(),
+  bankName: optionalText(80),
+  iban: optionalText(40),
+});
+
+const contractSchema = z.object({
+  type: z.enum(["CDI", "CDD", "STAGE", "JOURNALIER"]),
+  startDate: isoDate,
+  endDate: optionalIsoDate,
+  trialEndDate: optionalIsoDate,
+  positionId: z.string().optional(),
+  categoryId: z.string().optional(),
+  baseSalary: positiveMoney,
+  weeklyHours: z.coerce.number().min(1).max(80).default(40),
+});
+
+function handleUnique(error: unknown): never {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+    throw new UserError("Ce matricule est déjà utilisé dans votre organisation.");
+  }
+  throw error;
+}
+
+/** Ensures every referenced id belongs to the caller's organization. */
+async function assertOwned(
+  organizationId: string,
+  refs: { establishmentId?: string; departmentId?: string; positionId?: string; managerId?: string; categoryId?: string },
+) {
+  const checks: Array<Promise<number>> = [];
+  if (refs.establishmentId) checks.push(db.establishment.count({ where: { id: refs.establishmentId, organizationId } }));
+  if (refs.departmentId) checks.push(db.department.count({ where: { id: refs.departmentId, organizationId } }));
+  if (refs.positionId) checks.push(db.position.count({ where: { id: refs.positionId, organizationId } }));
+  if (refs.managerId) checks.push(db.employee.count({ where: { id: refs.managerId, organizationId } }));
+  if (refs.categoryId) checks.push(db.salaryCategory.count({ where: { id: refs.categoryId, organizationId } }));
+  const counts = await Promise.all(checks);
+  if (counts.some((c) => c === 0)) throw new UserError("Référence invalide.");
+}
+
+function employeeData(input: z.infer<typeof employeeSchema>) {
+  return {
+    matricule: input.matricule,
+    firstName: input.firstName,
+    lastName: input.lastName,
+    gender: input.gender ?? null,
+    birthDate: input.birthDate ? fromIsoDate(input.birthDate) : null,
+    birthPlace: input.birthPlace ?? null,
+    nationality: input.nationality ?? null,
+    maritalStatus: input.maritalStatus,
+    taxParts: input.taxParts,
+    email: input.email ?? null,
+    phone: input.phone ?? null,
+    address: input.address ?? null,
+    cnpsNumber: input.cnpsNumber ?? null,
+    hireDate: fromIsoDate(input.hireDate),
+    seniorityDate: input.seniorityDate ? fromIsoDate(input.seniorityDate) : null,
+    exitDate: input.exitDate ? fromIsoDate(input.exitDate) : null,
+    status: input.status,
+    establishmentId: input.establishmentId ?? null,
+    departmentId: input.departmentId ?? null,
+    positionId: input.positionId ?? null,
+    managerId: input.managerId ?? null,
+    bankName: input.bankName ?? null,
+  };
+}
+
+function ibanFields(iban: string | undefined) {
+  if (!iban) return {};
+  const compact = iban.replace(/\s+/g, "");
+  return { ibanEncrypted: encryptField(compact), ibanLast4: compact.slice(-4) };
+}
+
+export async function createEmployee(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  let createdId: string | null = null;
+  const result = await runAction(async () => {
+    const session = await requirePermission("employee:write");
+    const raw = formObject(formData);
+    const input = employeeSchema.parse(raw);
+    await assertOwned(session.organizationId, input);
+
+    // Optional first contract, entered together with the employee.
+    let contract: z.infer<typeof contractSchema> | null = null;
+    if (raw.baseSalary) {
+      await requirePermission("employee:salary");
+      contract = contractSchema.parse({
+        type: raw.contractType,
+        startDate: raw.contractStart ?? raw.hireDate,
+        endDate: raw.contractEnd,
+        baseSalary: raw.baseSalary,
+        positionId: input.positionId,
+        categoryId: raw.categoryId,
+      });
+      await assertOwned(session.organizationId, { categoryId: contract.categoryId });
+    }
+
+    try {
+      const employee = await db.$transaction(async (tx) => {
+        const created = await tx.employee.create({
+          data: {
+            organizationId: session.organizationId,
+            ...employeeData(input),
+            ...ibanFields(input.iban),
+            ...(contract
+              ? {
+                  contracts: {
+                    create: {
+                      organizationId: session.organizationId,
+                      type: contract.type,
+                      startDate: fromIsoDate(contract.startDate),
+                      endDate: contract.endDate ? fromIsoDate(contract.endDate) : null,
+                      positionId: contract.positionId ?? null,
+                      categoryId: contract.categoryId ?? null,
+                      baseSalary: contract.baseSalary,
+                      weeklyHours: contract.weeklyHours,
+                    },
+                  },
+                }
+              : {}),
+          },
+        });
+        await audit(
+          session,
+          {
+            action: "employee.create",
+            entity: "Employee",
+            entityId: created.id,
+            summary: `Création du salarié ${created.lastName} ${created.firstName} (${created.matricule}).`,
+            after: { ...employeeData(input), contract: contract ? { type: contract.type, baseSalary: contract.baseSalary } : null },
+          },
+          tx,
+        );
+        return created;
+      });
+      createdId = employee.id;
+    } catch (error) {
+      handleUnique(error);
+    }
+  });
+  if (result?.ok && createdId) {
+    revalidatePath("/employees");
+    redirect(`/employees/${createdId}`);
+  }
+  return result;
+}
+
+export async function updateEmployee(
+  employeeId: string,
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const result = await runAction(async () => {
+    const session = await requirePermission("employee:write");
+    const input = employeeSchema.parse(formObject(formData));
+    await assertOwned(session.organizationId, input);
+    if (input.managerId === employeeId) throw new UserError("Un salarié ne peut pas être son propre manager.");
+
+    const before = await db.employee.findFirst({
+      where: { id: employeeId, organizationId: session.organizationId },
+    });
+    if (!before) throw new UserError("Salarié introuvable.");
+
+    try {
+      await db.$transaction(async (tx) => {
+        await tx.employee.update({
+          where: { id: employeeId },
+          data: { ...employeeData(input), ...ibanFields(input.iban) },
+        });
+        await audit(
+          session,
+          {
+            action: "employee.update",
+            entity: "Employee",
+            entityId: employeeId,
+            summary: `Modification du salarié ${input.lastName} ${input.firstName} (${input.matricule}).`,
+            before: { ...before, ibanEncrypted: undefined },
+            after: { ...employeeData(input), ibanChanged: Boolean(input.iban) },
+          },
+          tx,
+        );
+      });
+    } catch (error) {
+      handleUnique(error);
+    }
+    return { message: "Fiche salarié enregistrée." };
+  });
+  if (result?.ok) {
+    revalidatePath(`/employees/${employeeId}`);
+    revalidatePath("/employees");
+    redirect(`/employees/${employeeId}`);
+  }
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// Dependants
+// ---------------------------------------------------------------------------
+
+const dependentSchema = z.object({
+  firstName: requiredText("Prénom"),
+  lastName: requiredText("Nom"),
+  birthDate: optionalIsoDate,
+  relation: z.enum(["SPOUSE", "CHILD", "OTHER"]),
+  cmuCovered: z.string().optional(),
+});
+
+export async function addDependent(
+  employeeId: string,
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const result = await runAction(async () => {
+    const session = await requirePermission("employee:write");
+    const input = dependentSchema.parse(formObject(formData));
+    const employee = await db.employee.findFirst({
+      where: { id: employeeId, organizationId: session.organizationId },
+      select: { id: true },
+    });
+    if (!employee) throw new UserError("Salarié introuvable.");
+    await db.$transaction(async (tx) => {
+      const created = await tx.dependent.create({
+        data: {
+          organizationId: session.organizationId,
+          employeeId,
+          firstName: input.firstName,
+          lastName: input.lastName,
+          birthDate: input.birthDate ? fromIsoDate(input.birthDate) : null,
+          relation: input.relation,
+          cmuCovered: input.cmuCovered === "on",
+        },
+      });
+      await audit(
+        session,
+        {
+          action: "dependent.create",
+          entity: "Dependent",
+          entityId: created.id,
+          summary: `Ajout de la personne à charge ${input.firstName} ${input.lastName}.`,
+          after: input,
+        },
+        tx,
+      );
+    });
+    return { message: "Personne à charge ajoutée." };
+  });
+  if (result?.ok) revalidatePath(`/employees/${employeeId}`);
+  return result;
+}
+
+export async function removeDependent(employeeId: string, dependentId: string): Promise<void> {
+  const session = await requirePermission("employee:write");
+  const dep = await db.dependent.findFirst({
+    where: { id: dependentId, employeeId, organizationId: session.organizationId },
+  });
+  if (!dep) return;
+  await db.$transaction(async (tx) => {
+    await tx.dependent.delete({ where: { id: dependentId } });
+    await audit(
+      session,
+      {
+        action: "dependent.delete",
+        entity: "Dependent",
+        entityId: dependentId,
+        summary: `Suppression de la personne à charge ${dep.firstName} ${dep.lastName}.`,
+        before: dep,
+      },
+      tx,
+    );
+  });
+  revalidatePath(`/employees/${employeeId}`);
+}
+
+// ---------------------------------------------------------------------------
+// Contracts & amendments
+// ---------------------------------------------------------------------------
+
+export async function addContract(
+  employeeId: string,
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const result = await runAction(async () => {
+    const session = await requirePermission("employee:write");
+    await requirePermission("employee:salary");
+    const input = contractSchema.parse(formObject(formData));
+    await assertOwned(session.organizationId, input);
+    const employee = await db.employee.findFirst({
+      where: { id: employeeId, organizationId: session.organizationId },
+      select: { id: true },
+    });
+    if (!employee) throw new UserError("Salarié introuvable.");
+    if (input.endDate && input.endDate < input.startDate) {
+      throw new UserError("La date de fin précède la date de début.");
+    }
+    if (input.type === "CDD" && !input.endDate) {
+      throw new UserError("Un CDD doit avoir une date de fin.");
+    }
+    await db.$transaction(async (tx) => {
+      const created = await tx.contract.create({
+        data: {
+          organizationId: session.organizationId,
+          employeeId,
+          type: input.type,
+          startDate: fromIsoDate(input.startDate),
+          endDate: input.endDate ? fromIsoDate(input.endDate) : null,
+          trialEndDate: input.trialEndDate ? fromIsoDate(input.trialEndDate) : null,
+          positionId: input.positionId ?? null,
+          categoryId: input.categoryId ?? null,
+          baseSalary: input.baseSalary,
+          weeklyHours: input.weeklyHours,
+        },
+      });
+      await audit(
+        session,
+        {
+          action: "contract.create",
+          entity: "Contract",
+          entityId: created.id,
+          summary: `Nouveau contrat ${input.type} à compter du ${input.startDate}.`,
+          after: input,
+        },
+        tx,
+      );
+    });
+    return { message: "Contrat enregistré." };
+  });
+  if (result?.ok) revalidatePath(`/employees/${employeeId}`);
+  return result;
+}
+
+const amendmentSchema = z.object({
+  contractId: z.string().min(1),
+  effectiveDate: isoDate,
+  baseSalary: positiveMoney,
+  categoryId: z.string().optional(),
+  reason: optionalText(300),
+});
+
+export async function addAmendment(
+  employeeId: string,
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const result = await runAction(async () => {
+    const session = await requirePermission("employee:write");
+    await requirePermission("employee:salary");
+    const input = amendmentSchema.parse(formObject(formData));
+    await assertOwned(session.organizationId, input);
+    const contract = await db.contract.findFirst({
+      where: { id: input.contractId, employeeId, organizationId: session.organizationId },
+    });
+    if (!contract) throw new UserError("Contrat introuvable.");
+    await db.$transaction(async (tx) => {
+      const created = await tx.contractAmendment.create({
+        data: {
+          organizationId: session.organizationId,
+          contractId: contract.id,
+          effectiveDate: fromIsoDate(input.effectiveDate),
+          baseSalary: input.baseSalary,
+          categoryId: input.categoryId ?? null,
+          reason: input.reason ?? null,
+          createdBy: session.userId,
+        },
+      });
+      await audit(
+        session,
+        {
+          action: "contract.amend",
+          entity: "ContractAmendment",
+          entityId: created.id,
+          summary: `Avenant : salaire de base ${input.baseSalary} FCFA à compter du ${input.effectiveDate}.`,
+          before: { baseSalary: contract.baseSalary },
+          after: input,
+        },
+        tx,
+      );
+    });
+    return { message: "Avenant enregistré." };
+  });
+  if (result?.ok) revalidatePath(`/employees/${employeeId}`);
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// Recurring elements
+// ---------------------------------------------------------------------------
+
+const recurringSchema = z.object({
+  itemId: z.string().min(1, "Rubrique requise."),
+  amount: positiveMoney.optional(),
+  startDate: isoDate,
+  endDate: optionalIsoDate,
+});
+
+export async function addRecurring(
+  employeeId: string,
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const result = await runAction(async () => {
+    const session = await requirePermission("employee:write");
+    await requirePermission("employee:salary");
+    const input = recurringSchema.parse(formObject(formData));
+    const [employee, item] = await Promise.all([
+      db.employee.findFirst({ where: { id: employeeId, organizationId: session.organizationId }, select: { id: true } }),
+      db.payrollItem.findFirst({ where: { id: input.itemId, organizationId: session.organizationId } }),
+    ]);
+    if (!employee || !item) throw new UserError("Référence invalide.");
+    if (item.calc !== "AMOUNT") throw new UserError("Seules les rubriques à montant peuvent être récurrentes.");
+    if (!input.amount) throw new UserError("Montant requis.");
+    await db.$transaction(async (tx) => {
+      const created = await tx.recurringElement.create({
+        data: {
+          organizationId: session.organizationId,
+          employeeId,
+          itemId: item.id,
+          amount: input.amount,
+          startDate: fromIsoDate(input.startDate),
+          endDate: input.endDate ? fromIsoDate(input.endDate) : null,
+        },
+      });
+      await audit(
+        session,
+        {
+          action: "recurring.create",
+          entity: "RecurringElement",
+          entityId: created.id,
+          summary: `Élément récurrent ${item.code} : ${input.amount} FCFA.`,
+          after: input,
+        },
+        tx,
+      );
+    });
+    return { message: "Élément récurrent ajouté." };
+  });
+  if (result?.ok) revalidatePath(`/employees/${employeeId}`);
+  return result;
+}
+
+export async function removeRecurring(employeeId: string, recurringId: string): Promise<void> {
+  const session = await requirePermission("employee:write");
+  await requirePermission("employee:salary");
+  const row = await db.recurringElement.findFirst({
+    where: { id: recurringId, employeeId, organizationId: session.organizationId },
+    include: { item: true },
+  });
+  if (!row) return;
+  await db.$transaction(async (tx) => {
+    await tx.recurringElement.delete({ where: { id: recurringId } });
+    await audit(
+      session,
+      {
+        action: "recurring.delete",
+        entity: "RecurringElement",
+        entityId: recurringId,
+        summary: `Suppression de l'élément récurrent ${row.item.code}.`,
+        before: { itemCode: row.item.code, amount: row.amount },
+      },
+      tx,
+    );
+  });
+  revalidatePath(`/employees/${employeeId}`);
+}

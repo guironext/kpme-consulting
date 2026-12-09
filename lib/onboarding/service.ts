@@ -1,0 +1,147 @@
+import "server-only";
+import { z } from "zod";
+import { Prisma, type Role } from "@/generated/prisma/client";
+import { audit } from "@/lib/audit";
+import { db } from "@/lib/db";
+import { UserError } from "@/lib/errors";
+import { ensureUser } from "@/lib/auth/user";
+import { bootstrapOrganization } from "@/lib/org/bootstrap";
+import { cleanCompanyName, companyKey } from "@/lib/org/name";
+
+export interface AccessRequestInput {
+  userId: string;
+  email: string | null;
+  fullName: string;
+  company: string;
+  contact: string;
+  role: Role;
+}
+
+export type AccessRequestOutcome =
+  | { outcome: "pending"; organizationId: string; membershipId: string }
+  /** No active admin yet: the gestionnaire is activated immediately (never as ADMIN). */
+  | { outcome: "activated"; organizationId: string; membershipId: string; organizationCreated: boolean };
+
+function isUniqueViolation(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
+}
+
+/**
+ * Onboarding for Gestionnaire de paie:
+ *  - Company with an active administrator → PENDING until that admin validates.
+ *  - Unknown company, or company without an active admin → create/join as ACTIVE
+ *    PAYROLL_MANAGER (never ADMIN). First org setup is bootstrapped if needed.
+ */
+export async function requestAccess(input: AccessRequestInput): Promise<AccessRequestOutcome> {
+  const current = await db.membership.findMany({
+    where: { clerkUserId: input.userId },
+    select: { status: true },
+  });
+  if (current.some((m) => m.status === "ACTIVE" || m.status === "PENDING")) {
+    throw new UserError("Vous avez déjà une demande en cours ou un accès validé.");
+  }
+
+  const name = cleanCompanyName(input.company);
+  const key = companyKey(name);
+  const contactIsEmail = z.email().safeParse(input.contact).success;
+
+  let org = await db.organization.findUnique({ where: { nameKey: key } });
+  let founded = false;
+  if (!org) {
+    try {
+      org = await db.organization.create({
+        data: {
+          name,
+          nameKey: key,
+          ...(contactIsEmail ? { email: input.contact } : { phone: input.contact }),
+        },
+      });
+      founded = true;
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw error;
+      org = await db.organization.findUnique({ where: { nameKey: key } });
+      if (!org) throw error;
+    }
+  }
+
+  const admins = founded
+    ? 0
+    : await db.membership.count({
+        where: { organizationId: org.id, role: "ADMIN", status: "ACTIVE" },
+      });
+  const waitForAdmin = admins > 0;
+
+  if (!waitForAdmin) await bootstrapOrganization(org.id);
+
+  // Onboarding only exposes Gestionnaire: never create an ADMIN from this path.
+  const effectiveRole: Role = "PAYROLL_MANAGER";
+  const data = waitForAdmin
+    ? {
+        status: "PENDING" as const,
+        role: "EMPLOYEE" as const,
+        requestedRole: effectiveRole,
+        displayName: input.fullName,
+        email: input.email,
+        contact: input.contact,
+        reviewedBy: null as string | null,
+        reviewedAt: null as Date | null,
+      }
+    : {
+        status: "ACTIVE" as const,
+        role: effectiveRole,
+        requestedRole: effectiveRole,
+        displayName: input.fullName,
+        email: input.email,
+        contact: input.contact,
+        reviewedBy: input.userId,
+        reviewedAt: new Date(),
+      };
+
+  const orgId = org.id;
+  const membershipId = await db.$transaction(async (tx) => {
+    const user = await ensureUser(
+      { clerkUserId: input.userId, email: input.email, displayName: input.fullName },
+      tx,
+    );
+    const membership = await tx.membership.upsert({
+      where: { organizationId_clerkUserId: { organizationId: orgId, clerkUserId: input.userId } },
+      update: { ...data, userId: user.id },
+      create: {
+        organizationId: orgId,
+        userId: user.id,
+        clerkUserId: input.userId,
+        ...data,
+      },
+    });
+    if (founded) {
+      await audit(
+        { organizationId: orgId, userId: input.userId, displayName: input.fullName },
+        {
+          action: "organization.create",
+          entity: "Organization",
+          entityId: orgId,
+          summary: `Société « ${name} » créée.`,
+        },
+        tx,
+      );
+    }
+    await audit(
+      { organizationId: orgId, userId: input.userId, displayName: input.fullName },
+      {
+        action: waitForAdmin ? "membership.request" : "membership.activate",
+        entity: "Membership",
+        entityId: membership.id,
+        summary: waitForAdmin
+          ? `${input.fullName} demande l'accès à « ${name} » (rôle souhaité : ${effectiveRole}).`
+          : `${input.fullName} devient gestionnaire de paie de « ${name} ».`,
+        after: { role: data.role, requestedRole: effectiveRole, contact: input.contact, status: data.status },
+      },
+      tx,
+    );
+    return membership.id;
+  });
+
+  return waitForAdmin
+    ? { outcome: "pending", organizationId: orgId, membershipId }
+    : { outcome: "activated", organizationId: orgId, membershipId, organizationCreated: founded };
+}

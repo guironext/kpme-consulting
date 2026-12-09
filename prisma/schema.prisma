@@ -1,0 +1,752 @@
+// Nova Paie – Paie & RH (Côte d'Ivoire)
+//
+// Conventions
+//  - Every business table carries `organizationId` (strict tenant isolation).
+//  - Amounts are Decimal (never float); FCFA amounts are whole numbers.
+//  - Rates in LegalRule are fractions (0.063 = 6.3 %).
+//  - Dates without time-of-day use @db.Date.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+/// Application role of a user inside an organization (see `Membership.role`).
+enum Role {
+  /// Administrateur — accès complet
+  ADMIN
+    /// Gestionnaire de paie
+    PAYROLL_MANAGER
+  /// Responsable RH
+  HR_MANAGER
+  /// Manager d'équipe
+  MANAGER
+  /// Salarié
+  EMPLOYEE
+}
+
+/// Legacy access-request statuses (kept for existing rows). New users join via `Invitation`.
+enum MembershipStatus {
+  PENDING
+  ACTIVE
+  REJECTED
+}
+
+/// Admin-issued invitation: the invitee accepts on `/onboarding` with the matching e-mail.
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+}
+
+enum ContractType {
+  CDI
+  CDD
+  STAGE
+  JOURNALIER
+}
+
+enum EmployeeStatus {
+  ACTIVE
+  SUSPENDED
+  LEFT
+}
+
+enum Gender {
+  M
+  F
+}
+
+enum MaritalStatus {
+  SINGLE
+  MARRIED
+  DIVORCED
+  WIDOWED
+}
+
+enum DependentRelation {
+  SPOUSE
+  CHILD
+  OTHER
+}
+
+enum ItemKind {
+  GAIN
+  DEDUCTION
+}
+
+enum ItemCalc {
+  AMOUNT
+  OVERTIME
+  ABSENCE_DAYS
+  RATE_OF_BASE
+}
+
+enum RuleUnit {
+  RATE
+  AMOUNT
+  NUMBER
+  FLAG
+}
+
+enum PeriodStatus {
+  OPEN
+  CALCULATED
+  VALIDATED
+  CLOSED
+}
+
+enum PayslipType {
+  NORMAL
+  RECTIFICATIVE
+}
+
+enum LineSection {
+  EARNING
+  EMPLOYEE_CONTRIBUTION
+  TAX
+  DEDUCTION
+  EMPLOYER_CONTRIBUTION
+  EMPLOYER_TAX
+}
+
+enum AlertSeverity {
+  ERROR
+  WARNING
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum LoanKind {
+  LOAN
+  ADVANCE
+  GARNISHMENT
+}
+
+enum LoanStatus {
+  ACTIVE
+  PAID
+  CANCELLED
+}
+
+// ---------------------------------------------------------------------------
+// Organization, users and structure
+// ---------------------------------------------------------------------------
+
+model Organization {
+  id               String   @id @default(cuid())
+  /// Legacy link to a Clerk organization (no longer required: companies are created at onboarding).
+  clerkOrgId       String?  @unique
+  name             String
+  /// Normalized name (trimmed, lower-case, single spaces): lets a newcomer find the company they declare.
+  nameKey          String?  @unique
+  legalName        String?
+  cnpsNumber       String?
+  taxId            String? // n° compte contribuable
+  taxRegime        String?
+  address          String?
+  city             String?
+  phone            String?
+  email            String?
+  /// Company-specific work-accident rate (fraction); null = legal default.
+  workAccidentRate Decimal? @db.Decimal(8, 6)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  memberships    Membership[]
+  invitations    Invitation[]
+  establishments Establishment[]
+  departments    Department[]
+  positions      Position[]
+  categories     SalaryCategory[]
+  employees      Employee[]
+}
+
+/// Invitation sent by an administrator so a user can join with a pre-assigned role.
+model Invitation {
+  id             String           @id @default(cuid())
+  organizationId String
+  /// Normalized (lower-case) e-mail the invitee must sign in with.
+  email          String
+  role           Role
+  token          String           @unique
+  status         InvitationStatus @default(PENDING)
+  invitedBy      String
+  employeeId     String?
+  expiresAt      DateTime
+  acceptedAt     DateTime?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employee     Employee?    @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, email])
+  @@index([email])
+  @@index([organizationId, status])
+  @@index([token])
+}
+
+/// Application user. Identity comes from Clerk (`clerkUserId`); the Role is assigned
+/// per organization through `Membership` (a user may belong to several companies).
+model User {
+  id          String   @id @default(cuid())
+  clerkUserId String   @unique
+  email       String?
+  displayName String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  memberships Membership[]
+
+  @@index([email])
+}
+
+/// Links a `User` to an `Organization` and defines their `Role` in that company.
+model Membership {
+  id             String           @id @default(cuid())
+  organizationId String
+  userId         String
+  /// Denormalized Clerk id (same as `user.clerkUserId`) for fast session lookups.
+  clerkUserId    String
+  /// Effective role in this organization. PENDING requests keep a provisional value until validated.
+  role           Role             @default(EMPLOYEE)
+  status         MembershipStatus @default(ACTIVE)
+  /// Role asked for by the user in the onboarding form.
+  requestedRole  Role?
+  email          String?
+  displayName    String?
+  /// Phone or e-mail given at onboarding.
+  contact        String?
+  reviewedBy     String?
+  reviewedAt     DateTime?
+  employeeId     String?          @unique
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  employee     Employee?    @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, clerkUserId])
+  @@unique([organizationId, userId])
+  @@index([clerkUserId])
+  @@index([userId])
+  @@index([organizationId, status])
+  @@index([organizationId, role])
+}
+
+model Establishment {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  address        String?
+  cnpsNumber     String?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employees      Employee[]
+
+  @@unique([organizationId, name])
+}
+
+model Department {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  code           String?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employees      Employee[]
+
+  @@unique([organizationId, name])
+}
+
+model Position {
+  id             String       @id @default(cuid())
+  organizationId String
+  title          String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employees      Employee[]
+  contracts      Contract[]
+
+  @@unique([organizationId, title])
+}
+
+/// Convention collective: category / step grid.
+model SalaryCategory {
+  id             String              @id @default(cuid())
+  organizationId String
+  code           String // e.g. "5"
+  step           String              @default("") // échelon, e.g. "A"
+  label          String?
+  minimumSalary  Decimal?            @db.Decimal(16, 2)
+  organization   Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  contracts      Contract[]
+  amendments     ContractAmendment[]
+
+  @@unique([organizationId, code, step])
+}
+
+// ---------------------------------------------------------------------------
+// Personnel
+// ---------------------------------------------------------------------------
+
+model Employee {
+  id              String         @id @default(cuid())
+  organizationId  String
+  matricule       String
+  firstName       String
+  lastName        String
+  gender          Gender?
+  birthDate       DateTime?      @db.Date
+  birthPlace      String?
+  nationality     String?
+  maritalStatus   MaritalStatus  @default(SINGLE)
+  /// Number of tax parts (quotient familial): 1, 1.5, 2, ... 5.
+  taxParts        Decimal        @default(1) @db.Decimal(3, 1)
+  email           String?
+  phone           String?
+  address         String?
+  cnpsNumber      String?
+  hireDate        DateTime       @db.Date
+  /// Overrides hireDate for the seniority bonus (reprise d'ancienneté).
+  seniorityDate   DateTime?      @db.Date
+  exitDate        DateTime?      @db.Date
+  status          EmployeeStatus @default(ACTIVE)
+  establishmentId String?
+  departmentId    String?
+  positionId      String?
+  managerId       String?
+  bankName        String?
+  /// AES-256-GCM encrypted IBAN / account number.
+  ibanEncrypted   String?
+  ibanLast4       String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  establishment Establishment? @relation(fields: [establishmentId], references: [id], onDelete: SetNull)
+  department    Department?    @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  position      Position?      @relation(fields: [positionId], references: [id], onDelete: SetNull)
+  manager       Employee?      @relation("Hierarchy", fields: [managerId], references: [id], onDelete: SetNull)
+  reports       Employee[]     @relation("Hierarchy")
+  membership    Membership?
+  invitations   Invitation[]
+
+  dependents        Dependent[]
+  contracts         Contract[]
+  recurringElements RecurringElement[]
+  variables         PayrollVariable[]
+  payslips          Payslip[]
+  alerts            PayrollAlert[]
+  leaveBalances     LeaveBalance[]
+  leaveRequests     LeaveRequest[]
+  absences          Absence[]
+  loans             Loan[]
+  documents         Document[]
+
+  @@unique([organizationId, matricule])
+  @@index([organizationId, status])
+}
+
+model Dependent {
+  id             String            @id @default(cuid())
+  organizationId String
+  employeeId     String
+  firstName      String
+  lastName       String
+  birthDate      DateTime?         @db.Date
+  relation       DependentRelation
+  /// Covered by the CMU (extra contribution borne by the employee).
+  cmuCovered     Boolean           @default(false)
+  /// Counts for the family quotient.
+  taxDependent   Boolean           @default(true)
+  employee       Employee          @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, employeeId])
+}
+
+model Contract {
+  id               String       @id @default(cuid())
+  organizationId   String
+  employeeId       String
+  type             ContractType
+  startDate        DateTime     @db.Date
+  endDate          DateTime?    @db.Date
+  trialEndDate     DateTime?    @db.Date
+  positionId       String?
+  categoryId       String?
+  baseSalary       Decimal      @db.Decimal(16, 2)
+  weeklyHours      Decimal      @default(40) @db.Decimal(5, 2)
+  /// Overrides the legal monthly hours (part-time).
+  monthlyHours     Decimal?     @db.Decimal(6, 2)
+  /// Company/contract-specific accident rate (fraction); null = organization default.
+  workAccidentRate Decimal?     @db.Decimal(8, 6)
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  employee   Employee            @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  position   Position?           @relation(fields: [positionId], references: [id], onDelete: SetNull)
+  category   SalaryCategory?     @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  amendments ContractAmendment[]
+  payslips   Payslip[]
+
+  @@index([organizationId, employeeId])
+}
+
+/// Salary / category change effective from a date (full history is kept).
+model ContractAmendment {
+  id             String          @id @default(cuid())
+  organizationId String
+  contractId     String
+  effectiveDate  DateTime        @db.Date
+  baseSalary     Decimal         @db.Decimal(16, 2)
+  categoryId     String?
+  reason         String?
+  createdBy      String?
+  createdAt      DateTime        @default(now())
+  contract       Contract        @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  category       SalaryCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, contractId, effectiveDate])
+}
+
+// ---------------------------------------------------------------------------
+// Payroll plan and legal parameters
+// ---------------------------------------------------------------------------
+
+/// Rubrique de paie.
+model PayrollItem {
+  id                  String   @id @default(cuid())
+  organizationId      String
+  code                String
+  label               String
+  description         String?
+  kind                ItemKind
+  calc                ItemCalc @default(AMOUNT)
+  taxable             Boolean  @default(true)
+  cnpsSubject         Boolean  @default(true)
+  exemptCeiling       Decimal? @db.Decimal(16, 2)
+  inKind              Boolean  @default(false)
+  defaultRate         Decimal? @db.Decimal(14, 6)
+  overtimeCoefficient Decimal? @db.Decimal(8, 4)
+  sortOrder           Int      @default(50)
+  active              Boolean  @default(true)
+
+  recurringElements RecurringElement[]
+  variables         PayrollVariable[]
+
+  @@unique([organizationId, code])
+}
+
+/// Versioned legal parameter. A new row with a later `effectiveFrom` supersedes the previous one.
+model LegalRule {
+  id             String   @id @default(cuid())
+  organizationId String
+  code           String
+  label          String
+  unit           RuleUnit
+  group          String
+  value          Decimal  @db.Decimal(18, 6)
+  effectiveFrom  DateTime @db.Date
+  source         String?
+  createdBy      String?
+  createdAt      DateTime @default(now())
+
+  @@unique([organizationId, code, effectiveFrom])
+  @@index([organizationId, code])
+}
+
+model IncomeTaxBracket {
+  id             String   @id @default(cuid())
+  organizationId String
+  effectiveFrom  DateTime @db.Date
+  lowerBound     Decimal  @db.Decimal(16, 2)
+  upperBound     Decimal? @db.Decimal(16, 2)
+  rate           Decimal  @db.Decimal(8, 6)
+
+  @@unique([organizationId, effectiveFrom, lowerBound])
+}
+
+model FamilyTaxReduction {
+  id             String   @id @default(cuid())
+  organizationId String
+  effectiveFrom  DateTime @db.Date
+  parts          Decimal  @db.Decimal(3, 1)
+  amount         Decimal  @db.Decimal(16, 2)
+
+  @@unique([organizationId, effectiveFrom, parts])
+}
+
+// ---------------------------------------------------------------------------
+// Monthly variables
+// ---------------------------------------------------------------------------
+
+/// Recurring element (transport, housing, benefits in kind) applied every month while active.
+model RecurringElement {
+  id             String      @id @default(cuid())
+  organizationId String
+  employeeId     String
+  itemId         String
+  amount         Decimal?    @db.Decimal(16, 2)
+  quantity       Decimal?    @db.Decimal(12, 4)
+  rate           Decimal?    @db.Decimal(14, 6)
+  startDate      DateTime    @db.Date
+  endDate        DateTime?   @db.Date
+  employee       Employee    @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  item           PayrollItem @relation(fields: [itemId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, employeeId])
+}
+
+model PayrollVariable {
+  id             String        @id @default(cuid())
+  organizationId String
+  periodId       String
+  employeeId     String
+  itemId         String
+  amount         Decimal?      @db.Decimal(16, 2)
+  quantity       Decimal?      @db.Decimal(12, 4)
+  rate           Decimal?      @db.Decimal(14, 6)
+  comment        String?
+  updatedBy      String?
+  updatedAt      DateTime      @updatedAt
+  period         PayrollPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  employee       Employee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  item           PayrollItem   @relation(fields: [itemId], references: [id], onDelete: Restrict)
+
+  @@unique([periodId, employeeId, itemId])
+  @@index([organizationId, periodId])
+}
+
+// ---------------------------------------------------------------------------
+// Payroll cycle
+// ---------------------------------------------------------------------------
+
+model PayrollPeriod {
+  id             String       @id @default(cuid())
+  organizationId String
+  year           Int
+  month          Int
+  status         PeriodStatus @default(OPEN)
+  calculatedAt   DateTime?
+  validatedAt    DateTime?
+  validatedBy    String?
+  closedAt       DateTime?
+  closedBy       String?
+  createdAt      DateTime     @default(now())
+
+  variables PayrollVariable[]
+  payslips  Payslip[]
+  alerts    PayrollAlert[]
+  absences  Absence[]
+
+  @@unique([organizationId, year, month])
+}
+
+model Payslip {
+  id                    String      @id @default(cuid())
+  organizationId        String
+  periodId              String
+  employeeId            String
+  contractId            String?
+  type                  PayslipType @default(NORMAL)
+  /// 0 = original payslip, 1.. = rectificatifs.
+  sequence              Int         @default(0)
+  rectifiesId           String?
+  number                String
+  /// Immutable copy of the employee data printed on the payslip.
+  employeeSnapshot      Json
+  /// The exact engine input; allows the payslip to be explained and replayed.
+  calcInput             Json
+  rulesAsOf             DateTime    @db.Date
+  gross                 Decimal     @db.Decimal(16, 2)
+  cnpsBase              Decimal     @db.Decimal(16, 2)
+  taxableGross          Decimal     @db.Decimal(16, 2)
+  itsBase               Decimal     @db.Decimal(16, 2)
+  employeeContributions Decimal     @db.Decimal(16, 2)
+  its                   Decimal     @db.Decimal(16, 2)
+  deductions            Decimal     @db.Decimal(16, 2)
+  netTaxable            Decimal     @db.Decimal(16, 2)
+  netPay                Decimal     @db.Decimal(16, 2)
+  employerContributions Decimal     @db.Decimal(16, 2)
+  employerTaxes         Decimal     @db.Decimal(16, 2)
+  employerCost          Decimal     @db.Decimal(16, 2)
+  warnings              Json        @default("[]")
+  createdAt             DateTime    @default(now())
+
+  period   PayrollPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  employee Employee      @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  contract Contract?     @relation(fields: [contractId], references: [id], onDelete: SetNull)
+  lines    PayslipLine[]
+
+  @@unique([periodId, employeeId, sequence])
+  @@index([organizationId, periodId])
+  @@index([organizationId, employeeId])
+}
+
+/// Each line keeps base, rate and amount so a payslip is fully explainable.
+model PayslipLine {
+  id             String      @id @default(cuid())
+  organizationId String
+  payslipId      String
+  code           String
+  label          String
+  section        LineSection
+  base           Decimal?    @db.Decimal(16, 4)
+  rate           Decimal?    @db.Decimal(16, 6)
+  amount         Decimal     @db.Decimal(16, 2)
+  note           String?
+  sortOrder      Int
+  payslip        Payslip     @relation(fields: [payslipId], references: [id], onDelete: Cascade)
+
+  @@index([payslipId])
+  @@index([organizationId, code])
+}
+
+model PayrollAlert {
+  id             String        @id @default(cuid())
+  organizationId String
+  periodId       String
+  employeeId     String?
+  code           String
+  severity       AlertSeverity
+  message        String
+  createdAt      DateTime      @default(now())
+  period         PayrollPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  employee       Employee?     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, periodId])
+}
+
+// ---------------------------------------------------------------------------
+// Leave, absences, loans, documents (tables ready for Version 1)
+// ---------------------------------------------------------------------------
+
+model LeaveType {
+  id              String         @id @default(cuid())
+  organizationId  String
+  code            String
+  label           String
+  paid            Boolean        @default(true)
+  accrualPerMonth Decimal        @default(0) @db.Decimal(5, 2)
+  balances        LeaveBalance[]
+  requests        LeaveRequest[]
+
+  @@unique([organizationId, code])
+}
+
+model LeaveBalance {
+  id             String    @id @default(cuid())
+  organizationId String
+  employeeId     String
+  leaveTypeId    String
+  year           Int
+  accrued        Decimal   @default(0) @db.Decimal(6, 2)
+  taken          Decimal   @default(0) @db.Decimal(6, 2)
+  employee       Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveType      LeaveType @relation(fields: [leaveTypeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, leaveTypeId, year])
+}
+
+model LeaveRequest {
+  id             String      @id @default(cuid())
+  organizationId String
+  employeeId     String
+  leaveTypeId    String
+  startDate      DateTime    @db.Date
+  endDate        DateTime    @db.Date
+  days           Decimal     @db.Decimal(5, 2)
+  status         LeaveStatus @default(PENDING)
+  reason         String?
+  decidedBy      String?
+  decidedAt      DateTime?
+  createdAt      DateTime    @default(now())
+  employee       Employee    @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveType      LeaveType   @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, employeeId])
+}
+
+model Absence {
+  id             String         @id @default(cuid())
+  organizationId String
+  employeeId     String
+  periodId       String?
+  kind           String
+  startDate      DateTime       @db.Date
+  endDate        DateTime       @db.Date
+  days           Decimal        @db.Decimal(5, 2)
+  paid           Boolean        @default(false)
+  comment        String?
+  employee       Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  period         PayrollPeriod? @relation(fields: [periodId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, employeeId])
+}
+
+model Loan {
+  id                 String     @id @default(cuid())
+  organizationId     String
+  employeeId         String
+  kind               LoanKind   @default(LOAN)
+  principal          Decimal    @db.Decimal(16, 2)
+  monthlyInstallment Decimal    @db.Decimal(16, 2)
+  remaining          Decimal    @db.Decimal(16, 2)
+  startDate          DateTime   @db.Date
+  status             LoanStatus @default(ACTIVE)
+  comment            String?
+  createdAt          DateTime   @default(now())
+  employee           Employee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, employeeId])
+}
+
+model Document {
+  id             String   @id @default(cuid())
+  organizationId String
+  employeeId     String
+  name           String
+  kind           String
+  storageKey     String
+  mimeType       String?
+  sizeBytes      Int?
+  uploadedBy     String?
+  createdAt      DateTime @default(now())
+  employee       Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, employeeId])
+}
+
+// ---------------------------------------------------------------------------
+// Audit (append-only, enforced by database triggers – see migration)
+// ---------------------------------------------------------------------------
+
+model AuditLog {
+  id             String   @id @default(cuid())
+  organizationId String
+  actorId        String
+  actorName      String?
+  action         String
+  entity         String
+  entityId       String?
+  summary        String?
+  before         Json?
+  after          Json?
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, entity, entityId])
+}

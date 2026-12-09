@@ -1,0 +1,162 @@
+import "server-only";
+import { cache } from "react";
+import { redirect } from "next/navigation";
+import { auth, currentUser } from "@clerk/nextjs/server";
+import type { MembershipStatus, Role } from "@/generated/prisma/client";
+import { db } from "@/lib/db";
+import { ForbiddenError, UnauthenticatedError } from "@/lib/errors";
+import {
+  findPendingInvitationsForEmail,
+  type PendingInvitationView,
+} from "@/lib/invitations/service";
+import { can, permissionsFor, type Permission } from "./permissions";
+
+/**
+ * Thin abstraction over Clerk: the rest of the app only sees `AppSession`.
+ * Clerk provides authentication only. Access is granted once a company
+ * administrator validates the `Membership` (status ACTIVE), or the user
+ * accepts an invitation.
+ */
+export interface AppSession {
+  userId: string;
+  displayName: string;
+  email: string | null;
+  organizationId: string;
+  organizationName: string;
+  role: Role;
+  employeeId: string | null;
+  permissions: ReadonlySet<Permission>;
+}
+
+/** An access request, as shown to the requester while they wait. */
+export interface AccessRequest {
+  membershipId: string;
+  organizationName: string;
+  fullName: string;
+  contact: string | null;
+  requestedRole: Role;
+  status: MembershipStatus;
+  createdAt: Date;
+  reviewedAt: Date | null;
+}
+
+export type AccessState =
+  | { status: "signed-out" }
+  | { status: "ok"; session: AppSession }
+  /** Request submitted, waiting for the company administrator. */
+  | { status: "pending"; userId: string; request: AccessRequest }
+  /** Last request was refused: the user may submit a new one. */
+  | { status: "rejected"; userId: string; request: AccessRequest }
+  /** Signed in with at least one pending admin invitation. */
+  | { status: "invited"; userId: string; email: string | null; invitations: PendingInvitationView[] }
+  /** Signed in with Clerk but never filled the onboarding form. */
+  | { status: "new"; userId: string; email: string | null };
+
+const resolve = cache(async (): Promise<AccessState> => {
+  const { userId } = await auth();
+  if (!userId) return { status: "signed-out" };
+
+  const memberships = await db.membership.findMany({
+    where: { clerkUserId: userId },
+    include: { organization: { select: { id: true, name: true } } },
+    orderBy: { createdAt: "asc" },
+  });
+
+  const active = memberships.find((m) => m.status === "ACTIVE");
+  if (active) {
+    return {
+      status: "ok",
+      session: {
+        userId,
+        displayName: active.displayName ?? "Utilisateur",
+        email: active.email,
+        organizationId: active.organization.id,
+        organizationName: active.organization.name,
+        role: active.role,
+        employeeId: active.employeeId,
+        permissions: permissionsFor(active.role),
+      },
+    };
+  }
+
+  const toRequest = (m: (typeof memberships)[number]): AccessRequest => ({
+    membershipId: m.id,
+    organizationName: m.organization.name,
+    fullName: m.displayName ?? "Utilisateur",
+    contact: m.contact,
+    requestedRole: m.requestedRole ?? m.role,
+    status: m.status,
+    createdAt: m.createdAt,
+    reviewedAt: m.reviewedAt,
+  });
+
+  const pending = memberships.find((m) => m.status === "PENDING");
+  if (pending) return { status: "pending", userId, request: toRequest(pending) };
+
+  const rejected = memberships.filter((m) => m.status === "REJECTED").at(-1);
+  if (rejected) return { status: "rejected", userId, request: toRequest(rejected) };
+
+  const profile = await currentUser();
+  const email =
+    profile?.primaryEmailAddress?.emailAddress ??
+    profile?.emailAddresses[0]?.emailAddress ??
+    null;
+
+  const invitations = await findPendingInvitationsForEmail(email);
+  if (invitations.length > 0) {
+    return { status: "invited", userId, email, invitations };
+  }
+
+  return { status: "new", userId, email };
+});
+
+export async function getAccessState(): Promise<AccessState> {
+  return resolve();
+}
+
+export async function requireUserId(): Promise<string> {
+  const { userId } = await auth();
+  if (!userId) throw new UnauthenticatedError();
+  return userId;
+}
+
+export async function getClerkProfile(): Promise<{ fullName: string; email: string | null }> {
+  const user = await currentUser();
+  if (!user) return { fullName: "", email: null };
+  return {
+    fullName: [user.firstName, user.lastName].filter(Boolean).join(" "),
+    email: user.primaryEmailAddress?.emailAddress ?? user.emailAddresses[0]?.emailAddress ?? null,
+  };
+}
+
+export async function requireSession(): Promise<AppSession> {
+  const result = await resolve();
+  if (result.status === "signed-out") redirect("/sign-in");
+  if (result.status !== "ok") redirect("/onboarding");
+  return result.session;
+}
+
+export async function requirePagePermission(permission: Permission): Promise<AppSession> {
+  const session = await requireSession();
+  if (!can(session.role, permission)) redirect("/forbidden");
+  return session;
+}
+
+export async function requirePermission(permission: Permission): Promise<AppSession> {
+  const result = await resolve();
+  if (result.status !== "ok") throw new UnauthenticatedError();
+  if (!can(result.session.role, permission)) throw new ForbiddenError();
+  return result.session;
+}
+
+export async function requireAnyPermission(permissions: Permission[]): Promise<AppSession> {
+  const result = await resolve();
+  if (result.status !== "ok") throw new UnauthenticatedError();
+  if (!permissions.some((p) => can(result.session.role, p))) throw new ForbiddenError();
+  return result.session;
+}
+
+export async function getOptionalSession(): Promise<AppSession | null> {
+  const result = await resolve();
+  return result.status === "ok" ? result.session : null;
+}

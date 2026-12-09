@@ -1,26 +1,152 @@
 @import "tailwindcss";
 
 :root {
+  --background: #f7f8f7;
+  --foreground: #14201b;
+  --card: #ffffff;
+  --card-foreground: #14201b;
+  --muted: #eef1ef;
+  --muted-foreground: #5b6b64;
+  --border: #dde3e0;
+  --input: #cdd6d2;
+  --primary: #0b6b4f;
+  --primary-foreground: #ffffff;
+  --primary-soft: #e3f2ec;
+  --accent: #e9f0ed;
+  --destructive: #b42318;
+  --destructive-soft: #fdecea;
+  --warning: #a15c07;
+  --warning-soft: #fff4e0;
+  --success: #12704a;
+  --success-soft: #e3f5ec;
+  --ring: #0b6b4f;
+  /* Brand orange (Ivorian flag), used for marketing titles. #c2410c = 5.2:1 on the page background. */
+  --brand-orange: #c2410c;
+  --brand-orange-soft: #fff1e6;
+  --sidebar: #0f2a22;
+  --sidebar-foreground: #d5e4de;
+  --sidebar-muted: #8fa89f;
+  --sidebar-active: #17402f;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0c1512;
+    --foreground: #e6efeb;
+    --card: #121e19;
+    --card-foreground: #e6efeb;
+    --muted: #182620;
+    --muted-foreground: #93a79f;
+    --border: #243630;
+    --input: #31453d;
+    --primary: #2fb583;
+    --primary-foreground: #04150e;
+    --primary-soft: #12342a;
+    --accent: #182a23;
+    --destructive: #f2776b;
+    --destructive-soft: #381613;
+    --warning: #f0b45a;
+    --warning-soft: #36270d;
+    --success: #4cc994;
+    --success-soft: #0f2d21;
+    --ring: #2fb583;
+    --brand-orange: #fb923c;
+    --brand-orange-soft: #3a210e;
+    --sidebar: #08100d;
+    --sidebar-active: #14281f;
+  }
+}
+
+/*
+ * Public (marketing) pages are always light on a pure white background, whatever the OS theme.
+ * Declared after the dark media query so it wins; the variables are inherited by the whole subtree.
+ */
+.theme-light {
+  color-scheme: light;
   --background: #ffffff;
-  --foreground: #171717;
+  --foreground: #14201b;
+  --card: #ffffff;
+  --card-foreground: #14201b;
+  --muted: #f3f5f4;
+  --muted-foreground: #5b6b64;
+  --border: #e3e8e5;
+  --input: #cdd6d2;
+  --primary: #0b6b4f;
+  --primary-foreground: #ffffff;
+  --primary-soft: #e3f2ec;
+  --accent: #e9f0ed;
+  --destructive: #b42318;
+  --destructive-soft: #fdecea;
+  --warning: #a15c07;
+  --warning-soft: #fff4e0;
+  --success: #12704a;
+  --success-soft: #e3f5ec;
+  --ring: #0b6b4f;
+  --brand-orange: #c2410c;
+  --brand-orange-soft: #fff1e6;
+  background: #ffffff;
+  color: var(--foreground);
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-accent: var(--accent);
+  --color-destructive: var(--destructive);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-ring: var(--ring);
+  --color-brand-orange: var(--brand-orange);
+  --color-brand-orange-soft: var(--brand-orange-soft);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-muted: var(--sidebar-muted);
+  --color-sidebar-active: var(--sidebar-active);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+}
+
+/* Tabular figures for every amount. */
+.num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-up {
+  animation: fade-up 0.5s ease-out both;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
 }

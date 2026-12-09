@@ -1,0 +1,21 @@
+export { calculate, fullYearsBetween } from "./calculate";
+export { buildRules, RULE_CODES } from "./rules";
+export type {
+  LegalRuleRow,
+  TaxBracketRow,
+  FamilyReductionRow,
+  RuleSource,
+  RuleCode,
+} from "./rules";
+export {
+  DEFAULT_LEGAL_RULES,
+  DEFAULT_ITS_BRACKETS,
+  DEFAULT_FAMILY_REDUCTIONS,
+  DEFAULT_PAYROLL_ITEMS,
+  DEFAULTS_EFFECTIVE_FROM,
+  SYSTEM_LINE_CODES,
+} from "./defaults";
+export type { DefaultRuleDef } from "./defaults";
+export { D, dec, roundFcfa } from "./money";
+export type { Dec, DecimalInput, RoundingMode } from "./money";
+export * from "./types";

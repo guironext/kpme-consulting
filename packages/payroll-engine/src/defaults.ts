@@ -1,0 +1,114 @@
+import { RULE_CODES } from "./rules";
+import type { PayrollItemDef } from "./types";
+
+/**
+ * Indicative defaults used to bootstrap a new organization.
+ *
+ * ⚠️ These values are starting points ONLY. Every rate, ceiling and bracket
+ * must be validated by an Ivorian payroll expert against the official sources
+ * (CNPS, DGI, Code du travail, convention collective) before real use.
+ * They are copied into the organization's own versioned parameters, where
+ * they can be edited without any redeployment.
+ */
+export const DEFAULTS_EFFECTIVE_FROM = "2024-01-01";
+
+export interface DefaultRuleDef {
+  code: string;
+  label: string;
+  value: string;
+  /** `RATE` values are stored as fractions (0.063 = 6.3 %). */
+  unit: "RATE" | "AMOUNT" | "NUMBER" | "FLAG";
+  group: "TEMPS" | "ANCIENNETE" | "CNPS" | "CMU" | "ITS" | "TAXES";
+}
+
+export const DEFAULT_LEGAL_RULES: DefaultRuleDef[] = [
+  { code: RULE_CODES.WORK_MONTHLY_HOURS, label: "Heures mensuelles (base horaire)", value: "173.33", unit: "NUMBER", group: "TEMPS" },
+  { code: RULE_CODES.ABSENCE_DIVISOR, label: "Diviseur journalier des absences", value: "30", unit: "NUMBER", group: "TEMPS" },
+
+  { code: RULE_CODES.SENIORITY_MIN_YEARS, label: "Ancienneté minimale (années)", value: "2", unit: "NUMBER", group: "ANCIENNETE" },
+  { code: RULE_CODES.SENIORITY_START_RATE, label: "Taux de la prime à l'ancienneté minimale", value: "0.02", unit: "RATE", group: "ANCIENNETE" },
+  { code: RULE_CODES.SENIORITY_YEARLY_INCREMENT, label: "Majoration par année supplémentaire", value: "0.01", unit: "RATE", group: "ANCIENNETE" },
+  { code: RULE_CODES.SENIORITY_MAX_RATE, label: "Taux maximum de la prime d'ancienneté", value: "0.25", unit: "RATE", group: "ANCIENNETE" },
+
+  { code: RULE_CODES.CNPS_PENSION_EMPLOYEE_RATE, label: "CNPS retraite – part salariale", value: "0.063", unit: "RATE", group: "CNPS" },
+  { code: RULE_CODES.CNPS_PENSION_EMPLOYER_RATE, label: "CNPS retraite – part patronale", value: "0.077", unit: "RATE", group: "CNPS" },
+  { code: RULE_CODES.CNPS_PENSION_CEILING, label: "CNPS retraite – plafond mensuel", value: "1647315", unit: "AMOUNT", group: "CNPS" },
+  { code: RULE_CODES.CNPS_FAMILY_RATE, label: "CNPS prestations familiales – taux patronal", value: "0.0575", unit: "RATE", group: "CNPS" },
+  { code: RULE_CODES.CNPS_FAMILY_CEILING, label: "CNPS prestations familiales – plafond mensuel", value: "75000", unit: "AMOUNT", group: "CNPS" },
+  { code: RULE_CODES.CNPS_MATERNITY_RATE, label: "CNPS maternité – taux patronal", value: "0.0075", unit: "RATE", group: "CNPS" },
+  { code: RULE_CODES.CNPS_MATERNITY_CEILING, label: "CNPS maternité – plafond mensuel", value: "75000", unit: "AMOUNT", group: "CNPS" },
+  { code: RULE_CODES.CNPS_WORK_ACCIDENT_RATE, label: "CNPS accidents du travail – taux patronal par défaut", value: "0.02", unit: "RATE", group: "CNPS" },
+  { code: RULE_CODES.CNPS_WORK_ACCIDENT_CEILING, label: "CNPS accidents du travail – plafond mensuel", value: "75000", unit: "AMOUNT", group: "CNPS" },
+
+  { code: RULE_CODES.CMU_EMPLOYEE_AMOUNT, label: "CMU – part salariale (salarié)", value: "500", unit: "AMOUNT", group: "CMU" },
+  { code: RULE_CODES.CMU_EMPLOYER_AMOUNT, label: "CMU – part patronale", value: "500", unit: "AMOUNT", group: "CMU" },
+  { code: RULE_CODES.CMU_PER_BENEFICIARY_AMOUNT, label: "CMU – par ayant droit couvert (à la charge du salarié)", value: "1000", unit: "AMOUNT", group: "CMU" },
+
+  { code: RULE_CODES.ITS_ABATEMENT_RATE, label: "ITS – abattement sur le brut imposable", value: "0.2", unit: "RATE", group: "ITS" },
+  { code: RULE_CODES.ITS_DEDUCT_EMPLOYEE_PENSION, label: "ITS – déduire la retraite salariale de l'assiette (1 = oui)", value: "0", unit: "FLAG", group: "ITS" },
+
+  { code: RULE_CODES.TAX_APPRENTICESHIP_RATE, label: "Taxe d'apprentissage – taux patronal", value: "0.004", unit: "RATE", group: "TAXES" },
+  { code: RULE_CODES.TAX_CONTINUING_TRAINING_RATE, label: "Formation professionnelle continue (FDFP) – taux patronal", value: "0.012", unit: "RATE", group: "TAXES" },
+];
+
+/** Monthly ITS scale (tranches). `to: null` = no upper bound. */
+export const DEFAULT_ITS_BRACKETS = [
+  { lowerBound: "0", upperBound: "75000", rate: "0" },
+  { lowerBound: "75000", upperBound: "240000", rate: "0.16" },
+  { lowerBound: "240000", upperBound: "800000", rate: "0.21" },
+  { lowerBound: "800000", upperBound: "2400000", rate: "0.24" },
+  { lowerBound: "2400000", upperBound: "8000000", rate: "0.28" },
+  { lowerBound: "8000000", upperBound: null, rate: "0.32" },
+] as const;
+
+/** Monthly tax reduction granted per number of family parts. */
+export const DEFAULT_FAMILY_REDUCTIONS = [
+  { parts: "1", amount: "0" },
+  { parts: "1.5", amount: "5500" },
+  { parts: "2", amount: "11000" },
+  { parts: "2.5", amount: "16500" },
+  { parts: "3", amount: "22000" },
+  { parts: "3.5", amount: "27500" },
+  { parts: "4", amount: "33000" },
+  { parts: "4.5", amount: "38500" },
+  { parts: "5", amount: "44000" },
+] as const;
+
+/** Reserved codes for the lines the engine produces itself. */
+export const SYSTEM_LINE_CODES = {
+  BASE_SALARY: "SALAIRE_BASE",
+  SENIORITY: "PRIME_ANCIENNETE",
+  CNPS_PENSION_EMPLOYEE: "CNPS_RETRAITE_S",
+  CMU_EMPLOYEE: "CMU_S",
+  ITS: "ITS",
+  IN_KIND_DEDUCTION: "AVN_RETENUE",
+  CNPS_PENSION_EMPLOYER: "CNPS_RETRAITE_P",
+  CNPS_FAMILY: "CNPS_PF",
+  CNPS_MATERNITY: "CNPS_MAT",
+  CNPS_WORK_ACCIDENT: "CNPS_AT",
+  CMU_EMPLOYER: "CMU_P",
+  APPRENTICESHIP_TAX: "TAXE_APPRENTISSAGE",
+  CONTINUING_TRAINING_TAX: "FDFP",
+} as const;
+
+/** Default payroll plan (rubriques) created for a new organization. */
+export const DEFAULT_PAYROLL_ITEMS: Array<
+  PayrollItemDef & { description?: string; recurring?: boolean }
+> = [
+  { code: "PRIME_TRANSPORT", label: "Indemnité de transport", kind: "GAIN", calc: "AMOUNT", taxable: true, cnpsSubject: false, exemptCeiling: "30000", sortOrder: 30, recurring: true, description: "Exonérée d'ITS dans la limite du plafond ; hors assiette CNPS." },
+  { code: "PRIME_LOGEMENT", label: "Indemnité de logement", kind: "GAIN", calc: "AMOUNT", taxable: true, cnpsSubject: true, sortOrder: 31, recurring: true },
+  { code: "PRIME_RESPONSABILITE", label: "Prime de responsabilité", kind: "GAIN", calc: "AMOUNT", taxable: true, cnpsSubject: true, sortOrder: 32, recurring: true },
+  { code: "PRIME_RENDEMENT", label: "Prime de rendement", kind: "GAIN", calc: "AMOUNT", taxable: true, cnpsSubject: true, sortOrder: 33 },
+  { code: "PRIME_EXCEPTIONNELLE", label: "Prime exceptionnelle", kind: "GAIN", calc: "AMOUNT", taxable: true, cnpsSubject: true, sortOrder: 34 },
+  { code: "COMMISSION", label: "Commissions", kind: "GAIN", calc: "AMOUNT", taxable: true, cnpsSubject: true, sortOrder: 35 },
+  { code: "AVANTAGE_NATURE", label: "Avantage en nature", kind: "GAIN", calc: "AMOUNT", taxable: true, cnpsSubject: true, inKind: true, sortOrder: 36, recurring: true, description: "Inclus dans le brut puis déduit du net à payer." },
+  { code: "REMB_FRAIS", label: "Remboursement de frais", kind: "GAIN", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 37 },
+  { code: "HS_15", label: "Heures supplémentaires à 15 %", kind: "GAIN", calc: "OVERTIME", overtimeCoefficient: "0.15", taxable: true, cnpsSubject: true, sortOrder: 20 },
+  { code: "HS_50", label: "Heures supplémentaires à 50 %", kind: "GAIN", calc: "OVERTIME", overtimeCoefficient: "0.5", taxable: true, cnpsSubject: true, sortOrder: 21 },
+  { code: "HS_75", label: "Heures supplémentaires à 75 % (nuit, dimanche, férié)", kind: "GAIN", calc: "OVERTIME", overtimeCoefficient: "0.75", taxable: true, cnpsSubject: true, sortOrder: 22 },
+  { code: "HS_100", label: "Heures supplémentaires à 100 % (nuit dimanche/férié)", kind: "GAIN", calc: "OVERTIME", overtimeCoefficient: "1", taxable: true, cnpsSubject: true, sortOrder: 23 },
+  { code: "ABS_NON_PAYEE", label: "Absences non payées (jours)", kind: "GAIN", calc: "ABSENCE_DAYS", taxable: true, cnpsSubject: true, sortOrder: 10 },
+  { code: "AVANCE", label: "Remboursement d'avance sur salaire", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 80 },
+  { code: "PRET", label: "Remboursement de prêt", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 81 },
+  { code: "SAISIE", label: "Saisie / retenue sur salaire", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 82 },
+];
