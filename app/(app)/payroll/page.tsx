@@ -7,6 +7,7 @@ import { Input, Select } from "@/components/ui/form";
 import { EmptyState, PageHeader } from "@/components/ui/page";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
+import { pathsFor } from "@/lib/auth/app-paths";
 import { requirePagePermission } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { formatDateTime, formatFcfa, monthName, periodLabel } from "@/lib/format";
@@ -21,6 +22,7 @@ export const metadata = { title: "Cycle de paie" };
 export default async function PayrollPage() {
   const session = await requirePagePermission("payroll:read");
   const canOpen = session.permissions.has("payroll:calculate");
+  const payrollBase = pathsFor(session.role).payroll;
 
   const periods = await db.payrollPeriod.findMany({
     where: { organizationId: session.organizationId },
@@ -83,7 +85,7 @@ export default async function PayrollPage() {
                   return (
                     <Tr key={p.id}>
                       <Td>
-                        <Link href={`/payroll/${p.id}`} className="font-medium text-primary hover:underline">
+                        <Link href={`${payrollBase}/${p.id}`} className="font-medium text-primary hover:underline">
                           {periodLabel(p.year, p.month)}
                         </Link>
                       </Td>

@@ -262,6 +262,9 @@ export async function calculatePeriod(
           taxParts: employee.taxParts.toString(),
           bankName: employee.bankName,
           ibanLast4: employee.ibanLast4,
+          email: employee.email,
+          phone: employee.phone,
+          address: employee.address,
         },
         calcInput: JSON.parse(
           JSON.stringify({ ...context, items: items.filter((i) => usedCodes.has(i.code)) }),

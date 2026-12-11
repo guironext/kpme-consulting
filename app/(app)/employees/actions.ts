@@ -6,6 +6,7 @@ import { z } from "zod";
 import { Prisma } from "@/generated/prisma/client";
 import { runAction, type ActionState } from "@/lib/actions";
 import { audit } from "@/lib/audit";
+import { employeeCachePaths, pathsFor } from "@/lib/auth/app-paths";
 import { requirePermission } from "@/lib/auth/session";
 import { encryptField } from "@/lib/crypto";
 import { db } from "@/lib/db";
@@ -35,10 +36,19 @@ const employeeSchema = z.object({
   birthPlace: optionalText(),
   nationality: optionalText(60),
   maritalStatus: z.enum(["SINGLE", "MARRIED", "DIVORCED", "WIDOWED"]).default("SINGLE"),
+  childrenCount: z
+    .string()
+    .optional()
+    .transform((s) => (s === undefined || s === "" ? "0" : s))
+    .pipe(z.string().regex(/^\d+$/, "Nombre d'enfants invalide."))
+    .transform((s) => Number(s))
+    .pipe(z.number().int().min(0).max(20)),
   taxParts: taxParts.default("1"),
   email: z.email("E-mail invalide.").optional(),
   phone: optionalText(40),
   address: optionalText(300),
+  emergencyContactName: optionalText(120),
+  emergencyContactPhone: optionalText(40),
   cnpsNumber: optionalText(40),
   hireDate: isoDate,
   seniorityDate: optionalIsoDate,
@@ -95,10 +105,13 @@ function employeeData(input: z.infer<typeof employeeSchema>) {
     birthPlace: input.birthPlace ?? null,
     nationality: input.nationality ?? null,
     maritalStatus: input.maritalStatus,
+    childrenCount: input.childrenCount,
     taxParts: input.taxParts,
     email: input.email ?? null,
     phone: input.phone ?? null,
     address: input.address ?? null,
+    emergencyContactName: input.emergencyContactName ?? null,
+    emergencyContactPhone: input.emergencyContactPhone ?? null,
     cnpsNumber: input.cnpsNumber ?? null,
     hireDate: fromIsoDate(input.hireDate),
     seniorityDate: input.seniorityDate ? fromIsoDate(input.seniorityDate) : null,
@@ -115,16 +128,38 @@ function employeeData(input: z.infer<typeof employeeSchema>) {
 function ibanFields(iban: string | undefined) {
   if (!iban) return {};
   const compact = iban.replace(/\s+/g, "");
-  return { ibanEncrypted: encryptField(compact), ibanLast4: compact.slice(-4) };
+  try {
+    return { ibanEncrypted: encryptField(compact), ibanLast4: compact.slice(-4) };
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("DATA_ENCRYPTION_KEY")) {
+      throw new UserError(
+        "Impossible d'enregistrer le compte bancaire : ajoutez DATA_ENCRYPTION_KEY dans .env (`openssl rand -base64 32`), puis redémarrez le serveur.",
+      );
+    }
+    throw error;
+  }
 }
+
+const optionalDays = z
+  .string()
+  .optional()
+  .transform((s) => (s === undefined || s === "" ? undefined : s.replace(",", ".")))
+  .pipe(z.string().regex(/^\d+(\.\d{1,2})?$/, "Nombre de jours invalide.").optional())
+  .transform((s) => (s === undefined ? undefined : Number(s)))
+  .pipe(z.number().min(0).max(366).optional());
 
 export async function createEmployee(_prev: ActionState, formData: FormData): Promise<ActionState> {
   let createdId: string | null = null;
+  let role: Awaited<ReturnType<typeof requirePermission>>["role"] | null = null;
+  const returnToList = formData.get("returnToList") === "1";
   const result = await runAction(async () => {
     const session = await requirePermission("employee:write");
+    role = session.role;
     const raw = formObject(formData);
     const input = employeeSchema.parse(raw);
     await assertOwned(session.organizationId, input);
+    const leaveAccrued = optionalDays.parse(raw.leaveAccrued);
+    const leaveTaken = optionalDays.parse(raw.leaveTaken) ?? 0;
 
     // Optional first contract, entered together with the employee.
     let contract: z.infer<typeof contractSchema> | null = null;
@@ -135,6 +170,7 @@ export async function createEmployee(_prev: ActionState, formData: FormData): Pr
         startDate: raw.contractStart ?? raw.hireDate,
         endDate: raw.contractEnd,
         baseSalary: raw.baseSalary,
+        weeklyHours: raw.weeklyHours,
         positionId: input.positionId,
         categoryId: raw.categoryId,
       });
@@ -166,6 +202,34 @@ export async function createEmployee(_prev: ActionState, formData: FormData): Pr
               : {}),
           },
         });
+
+        if (leaveAccrued != null && leaveAccrued > 0) {
+          const year = new Date().getUTCFullYear();
+          const leaveType =
+            (await tx.leaveType.findFirst({
+              where: { organizationId: session.organizationId, code: "CP" },
+            })) ??
+            (await tx.leaveType.create({
+              data: {
+                organizationId: session.organizationId,
+                code: "CP",
+                label: "Congés payés",
+                paid: true,
+                accrualPerMonth: 2.2,
+              },
+            }));
+          await tx.leaveBalance.create({
+            data: {
+              organizationId: session.organizationId,
+              employeeId: created.id,
+              leaveTypeId: leaveType.id,
+              year,
+              accrued: leaveAccrued,
+              taken: leaveTaken,
+            },
+          });
+        }
+
         await audit(
           session,
           {
@@ -173,7 +237,11 @@ export async function createEmployee(_prev: ActionState, formData: FormData): Pr
             entity: "Employee",
             entityId: created.id,
             summary: `Création du salarié ${created.lastName} ${created.firstName} (${created.matricule}).`,
-            after: { ...employeeData(input), contract: contract ? { type: contract.type, baseSalary: contract.baseSalary } : null },
+            after: {
+              ...employeeData(input),
+              contract: contract ? { type: contract.type, baseSalary: contract.baseSalary } : null,
+              leave: leaveAccrued != null ? { accrued: leaveAccrued, taken: leaveTaken } : null,
+            },
           },
           tx,
         );
@@ -184,9 +252,9 @@ export async function createEmployee(_prev: ActionState, formData: FormData): Pr
       handleUnique(error);
     }
   });
-  if (result?.ok && createdId) {
-    revalidatePath("/employees");
-    redirect(`/employees/${createdId}`);
+  if (result?.ok && createdId && role) {
+    for (const p of employeeCachePaths(createdId)) revalidatePath(p);
+    if (!returnToList) redirect(`${pathsFor(role).employees}/${createdId}`);
   }
   return result;
 }
@@ -196,8 +264,10 @@ export async function updateEmployee(
   _prev: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
+  let role: Awaited<ReturnType<typeof requirePermission>>["role"] | null = null;
   const result = await runAction(async () => {
     const session = await requirePermission("employee:write");
+    role = session.role;
     const input = employeeSchema.parse(formObject(formData));
     await assertOwned(session.organizationId, input);
     if (input.managerId === employeeId) throw new UserError("Un salarié ne peut pas être son propre manager.");
@@ -231,10 +301,9 @@ export async function updateEmployee(
     }
     return { message: "Fiche salarié enregistrée." };
   });
-  if (result?.ok) {
-    revalidatePath(`/employees/${employeeId}`);
-    revalidatePath("/employees");
-    redirect(`/employees/${employeeId}`);
+  if (result?.ok && role) {
+    for (const p of employeeCachePaths(employeeId)) revalidatePath(p);
+    redirect(`${pathsFor(role).employees}/${employeeId}`);
   }
   return result;
 }
@@ -290,7 +359,9 @@ export async function addDependent(
     });
     return { message: "Personne à charge ajoutée." };
   });
-  if (result?.ok) revalidatePath(`/employees/${employeeId}`);
+  if (result?.ok) {
+    for (const p of employeeCachePaths(employeeId)) revalidatePath(p);
+  }
   return result;
 }
 
@@ -314,7 +385,7 @@ export async function removeDependent(employeeId: string, dependentId: string): 
       tx,
     );
   });
-  revalidatePath(`/employees/${employeeId}`);
+  for (const p of employeeCachePaths(employeeId)) revalidatePath(p);
 }
 
 // ---------------------------------------------------------------------------
@@ -371,7 +442,9 @@ export async function addContract(
     });
     return { message: "Contrat enregistré." };
   });
-  if (result?.ok) revalidatePath(`/employees/${employeeId}`);
+  if (result?.ok) {
+    for (const p of employeeCachePaths(employeeId)) revalidatePath(p);
+  }
   return result;
 }
 
@@ -424,7 +497,9 @@ export async function addAmendment(
     });
     return { message: "Avenant enregistré." };
   });
-  if (result?.ok) revalidatePath(`/employees/${employeeId}`);
+  if (result?.ok) {
+    for (const p of employeeCachePaths(employeeId)) revalidatePath(p);
+  }
   return result;
 }
 
@@ -480,7 +555,9 @@ export async function addRecurring(
     });
     return { message: "Élément récurrent ajouté." };
   });
-  if (result?.ok) revalidatePath(`/employees/${employeeId}`);
+  if (result?.ok) {
+    for (const p of employeeCachePaths(employeeId)) revalidatePath(p);
+  }
   return result;
 }
 
@@ -506,5 +583,5 @@ export async function removeRecurring(employeeId: string, recurringId: string): 
       tx,
     );
   });
-  revalidatePath(`/employees/${employeeId}`);
+  for (const p of employeeCachePaths(employeeId)) revalidatePath(p);
 }

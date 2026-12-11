@@ -1,0 +1,23 @@
+-- Extended company profile fields for bulletins and legal headers.
+
+ALTER TABLE "Organization" ADD COLUMN IF NOT EXISTS "sigle" TEXT;
+ALTER TABLE "Organization" ADD COLUMN IF NOT EXISTS "formeJuridique" TEXT;
+ALTER TABLE "Organization" ADD COLUMN IF NOT EXISTS "activite" TEXT;
+ALTER TABLE "Organization" ADD COLUMN IF NOT EXISTS "effectif" INTEGER;
+ALTER TABLE "Organization" ADD COLUMN IF NOT EXISTS "capital" TEXT;
+ALTER TABLE "Organization" ADD COLUMN IF NOT EXISTS "sirenNgi" TEXT;
+ALTER TABLE "Organization" ADD COLUMN IF NOT EXISTS "rccm" TEXT;
+ALTER TABLE "Organization" ADD COLUMN IF NOT EXISTS "codeEtablissement" TEXT;
+ALTER TABLE "Organization" ADD COLUMN IF NOT EXISTS "codeActivite" TEXT;
+ALTER TABLE "Organization" ADD COLUMN IF NOT EXISTS "banque" TEXT;
+ALTER TABLE "Organization" ADD COLUMN IF NOT EXISTS "agence" TEXT;
+ALTER TABLE "Organization" ADD COLUMN IF NOT EXISTS "compte" TEXT;
+ALTER TABLE "Organization" ADD COLUMN IF NOT EXISTS "etablissementPrincipal" TEXT;
+ALTER TABLE "Organization" ADD COLUMN IF NOT EXISTS "apeNaf" TEXT;
+ALTER TABLE "Organization" ADD COLUMN IF NOT EXISTS "codeNaf2008" TEXT;
+ALTER TABLE "Organization" ADD COLUMN IF NOT EXISTS "adressePostale" TEXT;
+ALTER TABLE "Organization" ADD COLUMN IF NOT EXISTS "codePostal" TEXT;
+ALTER TABLE "Organization" ADD COLUMN IF NOT EXISTS "codeInsee" TEXT;
+ALTER TABLE "Organization" ADD COLUMN IF NOT EXISTS "pays" TEXT;
+ALTER TABLE "Organization" ADD COLUMN IF NOT EXISTS "tel2" TEXT;
+ALTER TABLE "Organization" ADD COLUMN IF NOT EXISTS "confidentialite" TEXT;

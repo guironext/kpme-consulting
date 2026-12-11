@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { runAction, type ActionState } from "@/lib/actions";
 import { audit } from "@/lib/audit";
+import { pathsFor, payrollCachePaths } from "@/lib/auth/app-paths";
 import { requirePermission } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { UserError } from "@/lib/errors";
@@ -19,8 +20,7 @@ async function loadPeriod(organizationId: string, periodId: string) {
 }
 
 function refresh(periodId: string) {
-  revalidatePath("/payroll");
-  revalidatePath(`/payroll/${periodId}`);
+  for (const p of payrollCachePaths(periodId)) revalidatePath(p);
   revalidatePath("/dashboard");
 }
 
@@ -33,8 +33,10 @@ const openSchema = z.object({
 
 export async function openPeriod(_prev: ActionState, formData: FormData): Promise<ActionState> {
   let createdId: string | null = null;
+  let role: Awaited<ReturnType<typeof requirePermission>>["role"] | null = null;
   const result = await runAction(async () => {
     const session = await requirePermission("payroll:calculate");
+    role = session.role;
     const { year, month } = openSchema.parse(formObject(formData));
     const exists = await db.payrollPeriod.findUnique({
       where: { organizationId_year_month: { organizationId: session.organizationId, year, month } },
@@ -51,9 +53,9 @@ export async function openPeriod(_prev: ActionState, formData: FormData): Promis
     });
     createdId = created.id;
   });
-  if (result?.ok && createdId) {
-    revalidatePath("/payroll");
-    redirect(`/payroll/${createdId}`);
+  if (result?.ok && createdId && role) {
+    for (const p of payrollCachePaths(createdId)) revalidatePath(p);
+    redirect(`${pathsFor(role).payroll}/${createdId}`);
   }
   return result;
 }

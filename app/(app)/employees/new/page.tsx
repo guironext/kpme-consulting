@@ -1,5 +1,6 @@
 import { EmployeeForm } from "@/components/employees/employee-form";
 import { PageHeader } from "@/components/ui/page";
+import { pathsFor } from "@/lib/auth/app-paths";
 import { requirePagePermission } from "@/lib/auth/session";
 import { loadEmployeeFormOptions } from "@/lib/employees/options";
 import { createEmployee } from "../actions";
@@ -20,7 +21,7 @@ export default async function NewEmployeePage() {
         action={createEmployee}
         options={options}
         canSalary={session.permissions.has("employee:salary")}
-        cancelHref="/employees"
+        cancelHref={pathsFor(session.role).employees}
       />
     </>
   );

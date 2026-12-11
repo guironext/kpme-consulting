@@ -7,6 +7,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Notice, PageHeader, Stat } from "@/components/ui/page";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
+import { pathsFor } from "@/lib/auth/app-paths";
 import { requirePagePermission } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { formatFcfa, formatNumber, periodLabel, toIsoDate } from "@/lib/format";
@@ -27,6 +28,7 @@ export default async function PayslipPage({
 }) {
   const { periodId, payslipId } = await params;
   const session = await requirePagePermission("payroll:read");
+  const payrollBase = pathsFor(session.role).payroll;
 
   const payslip = await db.payslip.findFirst({
     where: { id: payslipId, periodId, organizationId: session.organizationId },
@@ -60,7 +62,7 @@ export default async function PayslipPage({
         }
         actions={
           <>
-            <Link href={`/payroll/${periodId}`} className={buttonVariants({ variant: "outline" })}>Retour</Link>
+            <Link href={`${payrollBase}/${periodId}`} className={buttonVariants({ variant: "outline" })}>Retour</Link>
             {session.permissions.has("export:read") ? (
               <a href={`/api/payslips/${payslip.id}/pdf`} className={buttonVariants()}>
                 <FileDown className="size-4" aria-hidden /> PDF

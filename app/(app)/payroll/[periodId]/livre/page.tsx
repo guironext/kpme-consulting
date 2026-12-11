@@ -5,6 +5,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { EmptyState, PageHeader } from "@/components/ui/page";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
+import { pathsFor } from "@/lib/auth/app-paths";
 import { requirePagePermission } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { formatFcfa, periodLabel } from "@/lib/format";
@@ -19,6 +20,7 @@ export const metadata = { title: "Livre de paie" };
 export default async function LivrePage({ params }: { params: Promise<{ periodId: string }> }) {
   const { periodId } = await params;
   const session = await requirePagePermission("payroll:read");
+  const payrollBase = pathsFor(session.role).payroll;
   const period = await db.payrollPeriod.findFirst({ where: { id: periodId, organizationId: session.organizationId } });
   if (!period) notFound();
   const { rows, journalRows, totals } = await loadLivre(session.organizationId, periodId);
@@ -30,7 +32,7 @@ export default async function LivrePage({ params }: { params: Promise<{ periodId
         description={period.status === "CLOSED" ? "Période clôturée." : "Période non clôturée : chiffres provisoires."}
         actions={
           <>
-            <Link href={`/payroll/${periodId}`} className={buttonVariants({ variant: "outline" })}>Retour</Link>
+            <Link href={`${payrollBase}/${periodId}`} className={buttonVariants({ variant: "outline" })}>Retour</Link>
             {session.permissions.has("export:read") && rows.length > 0 ? (
               <a href={`/api/payroll/${periodId}/livre`} className={buttonVariants()}>
                 <FileSpreadsheet className="size-4" aria-hidden /> Export Excel
@@ -58,7 +60,7 @@ export default async function LivrePage({ params }: { params: Promise<{ periodId
                   {rows.map((r) => (
                     <Tr key={r.id}>
                       <Td className="font-mono text-xs">{r.matricule}</Td>
-                      <Td><Link href={`/payroll/${periodId}/payslips/${r.id}`} className="text-primary hover:underline">{r.name}</Link></Td>
+                      <Td><Link href={`${payrollBase}/${periodId}/payslips/${r.id}`} className="text-primary hover:underline">{r.name}</Link></Td>
                       <Td className="num">{formatFcfa(r.gross)}</Td>
                       <Td className="num">{formatFcfa(r.cnpsEmployee)}</Td>
                       <Td className="num">{formatFcfa(r.cmuEmployee)}</Td>

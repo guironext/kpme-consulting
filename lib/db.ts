@@ -2,7 +2,16 @@ import "server-only";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@/generated/prisma/client";
 
-const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
+/**
+ * Bump when `prisma generate` adds fields/models that a long-lived `next dev`
+ * PrismaClient singleton would otherwise keep serving from an old data model.
+ */
+const PRISMA_SCHEMA_VERSION = 5;
+
+const globalForPrisma = globalThis as unknown as {
+  prisma?: PrismaClient;
+  prismaSchemaVersion?: number;
+};
 
 /**
  * `pg` currently treats sslmode=prefer|require|verify-ca as `verify-full` and warns that this
@@ -20,13 +29,33 @@ function createClient() {
   return new PrismaClient({ adapter: new PrismaPg({ connectionString: normalizeSslMode(connectionString) }) });
 }
 
-/** Models that must exist on the live client (stale after `prisma generate` in `next dev`). */
+function modelFieldNames(client: PrismaClient, model: string): Set<string> | null {
+  const models = (
+    client as unknown as {
+      _runtimeDataModel?: { models?: Record<string, { fields?: Array<{ name: string }> }> };
+    }
+  )._runtimeDataModel?.models;
+  const fields = models?.[model]?.fields;
+  return Array.isArray(fields) ? new Set(fields.map((f) => f.name)) : null;
+}
+
+/** Models / fields that must exist on the live client (stale after `prisma generate` in `next dev`). */
 function isStaleClient(client: PrismaClient): boolean {
   const c = client as unknown as Record<string, unknown>;
-  return typeof c.user === "undefined" || typeof c.invitation === "undefined";
+  if (typeof c.user === "undefined" || typeof c.invitation === "undefined") return true;
+  const orgFields = modelFieldNames(client, "Organization");
+  if (orgFields != null && !orgFields.has("logoBytes")) return true;
+  const establishmentFields = modelFieldNames(client, "Establishment");
+  // Drop clients built before Establishment.code existed.
+  return establishmentFields != null && !establishmentFields.has("code");
 }
 
 function getClient(): PrismaClient {
+  if (globalForPrisma.prismaSchemaVersion !== PRISMA_SCHEMA_VERSION) {
+    void globalForPrisma.prisma?.$disconnect().catch(() => undefined);
+    globalForPrisma.prisma = undefined;
+    globalForPrisma.prismaSchemaVersion = PRISMA_SCHEMA_VERSION;
+  }
   const cached = globalForPrisma.prisma;
   if (cached && isStaleClient(cached)) {
     void cached.$disconnect().catch(() => undefined);

@@ -1,18 +1,24 @@
-import { Document, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
-import { formatDate, formatFcfa, formatNumber, monthName } from "@/lib/format";
+import { Document, Image, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
+import { formatDate, formatFcfa, formatNumber } from "@/lib/format";
 
 export interface PayslipPdfData {
   company: {
     name: string;
     legalName: string | null;
+    sigle: string | null;
     cnpsNumber: string | null;
     taxId: string | null;
+    rccm: string | null;
     address: string | null;
     city: string | null;
+    email: string | null;
+    phone: string | null;
+    logoDataUrl: string | null;
   };
-  period: { year: number; month: number };
+  period: { year: number; month: number; start: string; end: string };
   provisional: boolean;
   number: string;
+  paymentLabel: string;
   employee: Record<string, string | null>;
   lines: Array<{
     code: string;
@@ -34,148 +40,469 @@ export interface PayslipPdfData {
     employerTaxes: string;
     employerCost: string;
   };
+  cumuls: {
+    periodGross: string;
+    periodEmployeeCharges: string;
+    periodEmployerCharges: string;
+    periodNetTaxable: string;
+    yearGross: string;
+    yearEmployeeCharges: string;
+    yearEmployerCharges: string;
+    yearNetTaxable: string;
+  };
+  leave: {
+    taken: string;
+    remaining: string;
+    accrued: string;
+  } | null;
 }
 
-const GREEN = "#0b6b4f";
+/** Sage / KPME-like bulletin: black rules, dense grids, dual salarié/patronal columns. */
+const BLACK = "#000000";
+const GRAY = "#444444";
+const RULE = "#000000";
+const HAIR = "#888888";
+const WASH = "#f2f2f2";
+
 const s = StyleSheet.create({
-  page: { padding: 28, fontSize: 8.5, fontFamily: "Helvetica", color: "#14201b" },
-  header: { flexDirection: "row", justifyContent: "space-between", marginBottom: 12 },
-  company: { fontSize: 11, fontFamily: "Helvetica-Bold", color: GREEN },
-  muted: { color: "#5b6b64" },
-  title: { fontSize: 13, fontFamily: "Helvetica-Bold", textAlign: "right" },
-  provisional: { color: "#b42318", fontFamily: "Helvetica-Bold", textAlign: "right", marginTop: 2 },
-  box: { borderWidth: 0.7, borderColor: "#cdd6d2", borderRadius: 3, padding: 7, marginBottom: 10 },
-  grid: { flexDirection: "row", flexWrap: "wrap" },
-  cell: { width: "33.33%", marginBottom: 3 },
-  label: { color: "#5b6b64", fontSize: 7 },
-  value: { fontFamily: "Helvetica-Bold" },
-  tableHead: { flexDirection: "row", backgroundColor: GREEN, color: "#fff", paddingVertical: 3, paddingHorizontal: 4, fontFamily: "Helvetica-Bold" },
-  row: { flexDirection: "row", paddingVertical: 2.5, paddingHorizontal: 4, borderBottomWidth: 0.4, borderBottomColor: "#dde3e0" },
-  sectionRow: { backgroundColor: "#eef1ef", paddingVertical: 2, paddingHorizontal: 4, fontFamily: "Helvetica-Bold", fontSize: 7.5 },
-  cLabel: { flex: 4 },
-  cNum: { flex: 1.3, textAlign: "right" },
-  totals: { flexDirection: "row", justifyContent: "flex-end", marginTop: 10 },
-  totalBox: { width: "55%", borderWidth: 0.7, borderColor: "#cdd6d2", borderRadius: 3 },
-  totalRow: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 3, paddingHorizontal: 6 },
-  net: { flexDirection: "row", justifyContent: "space-between", backgroundColor: GREEN, color: "#fff", paddingVertical: 6, paddingHorizontal: 6, fontSize: 11, fontFamily: "Helvetica-Bold" },
-  employer: { marginTop: 10, fontSize: 7.5, color: "#5b6b64" },
-  footer: { position: "absolute", bottom: 16, left: 28, right: 28, fontSize: 7, color: "#5b6b64", textAlign: "center" },
+  page: {
+    paddingTop: 18,
+    paddingHorizontal: 18,
+    paddingBottom: 22,
+    fontSize: 7,
+    fontFamily: "Helvetica",
+    color: BLACK,
+  },
+  top: { flexDirection: "row", justifyContent: "space-between", marginBottom: 4 },
+  brand: { flexDirection: "row", gap: 6, width: "55%" },
+  logo: { width: 58, height: 42, objectFit: "contain" },
+  companyName: { fontSize: 10, fontFamily: "Helvetica-Bold" },
+  companyMeta: { fontSize: 6.5, marginTop: 1, color: GRAY },
+  titleWrap: { width: "43%", alignItems: "flex-end" },
+  title: { fontSize: 18, fontFamily: "Helvetica-Bold", letterSpacing: 0.8 },
+  periodBlock: { marginTop: 6, alignItems: "flex-end" },
+  periodLine: { fontSize: 8, marginTop: 2 },
+  provisional: { marginTop: 3, color: "#b00000", fontFamily: "Helvetica-Bold", fontSize: 8 },
+
+  mid: { flexDirection: "row", marginTop: 8, marginBottom: 6, gap: 6 },
+  leftInfo: { flex: 1.2 },
+  infoLine: { flexDirection: "row", marginBottom: 2.2 },
+  infoLabel: { width: 78, fontSize: 6.5, color: GRAY },
+  infoValue: { flex: 1, fontSize: 7.5, fontFamily: "Helvetica-Bold" },
+  addressBox: {
+    width: 195,
+    borderWidth: 0.8,
+    borderColor: RULE,
+    borderStyle: "dashed",
+    padding: 6,
+    minHeight: 72,
+  },
+  addressName: { fontSize: 9, fontFamily: "Helvetica-Bold", marginBottom: 3 },
+  addressLine: { fontSize: 7, marginBottom: 1.5 },
+
+  table: { borderWidth: 0.8, borderColor: RULE },
+  dualHead: { flexDirection: "row", borderBottomWidth: 0.6, borderBottomColor: RULE },
+  dualPad: { width: "48%" },
+  dualSal: {
+    width: "28%",
+    textAlign: "center",
+    fontSize: 6.5,
+    fontFamily: "Helvetica-Bold",
+    paddingVertical: 2,
+    borderLeftWidth: 0.6,
+    borderLeftColor: RULE,
+    backgroundColor: WASH,
+  },
+  dualPat: {
+    width: "24%",
+    textAlign: "center",
+    fontSize: 6.5,
+    fontFamily: "Helvetica-Bold",
+    paddingVertical: 2,
+    borderLeftWidth: 0.6,
+    borderLeftColor: RULE,
+    backgroundColor: WASH,
+  },
+  thead: { flexDirection: "row", borderBottomWidth: 0.8, borderBottomColor: RULE, backgroundColor: WASH },
+  th: { fontSize: 5.8, fontFamily: "Helvetica-Bold", paddingVertical: 2.5, paddingHorizontal: 1.5, textAlign: "center" },
+  tr: { flexDirection: "row", borderBottomWidth: 0.35, borderBottomColor: HAIR, minHeight: 11 },
+  td: { fontSize: 6.6, paddingVertical: 1.5, paddingHorizontal: 1.5 },
+  tdCode: { fontSize: 5.2, paddingVertical: 1.5, paddingHorizontal: 1, fontFamily: "Helvetica-Bold" },
+  left: { textAlign: "left" },
+  right: { textAlign: "right" },
+  center: { textAlign: "center" },
+  bold: { fontFamily: "Helvetica-Bold" },
+
+  // Column widths — must sum 100% (Code widened for long rubrique codes)
+  cCode: { width: "15%", overflow: "hidden" },
+  cDes: { width: "19%", overflow: "hidden" },
+  cNb: { width: "5%" },
+  cBase: { width: "9%" },
+  cTauxS: { width: "7%" },
+  cGain: { width: "10%" },
+  cRetS: { width: "11%" },
+  cTauxP: { width: "10%" },
+  cRetP: { width: "14%" },
+
+  totalRow: { flexDirection: "row", borderBottomWidth: 0.6, borderBottomColor: RULE, backgroundColor: WASH, minHeight: 12 },
+  totalLabel: { width: "48%", fontSize: 7, fontFamily: "Helvetica-Bold", paddingVertical: 2, paddingHorizontal: 3 },
+
+  bottom: { flexDirection: "row", marginTop: 7, gap: 5 },
+  cumuls: { flex: 1, borderWidth: 0.8, borderColor: RULE },
+  boxHead: {
+    backgroundColor: WASH,
+    borderBottomWidth: 0.6,
+    borderBottomColor: RULE,
+    paddingVertical: 2,
+    paddingHorizontal: 3,
+    fontSize: 7,
+    fontFamily: "Helvetica-Bold",
+  },
+  cumulsBody: { flexDirection: "row" },
+  cumulsLab: { width: "40%" },
+  cumulsVal: { width: "30%", borderLeftWidth: 0.4, borderLeftColor: HAIR },
+  cell: { paddingVertical: 1.8, paddingHorizontal: 3, borderBottomWidth: 0.3, borderBottomColor: HAIR, fontSize: 6.3 },
+  netBox: {
+    width: 128,
+    borderWidth: 1.4,
+    borderColor: RULE,
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  netLabel: { fontSize: 8, fontFamily: "Helvetica-Bold", marginBottom: 5 },
+  netValue: { fontSize: 15, fontFamily: "Helvetica-Bold" },
+
+  footRow: { flexDirection: "row", marginTop: 6, gap: 5 },
+  leaveBox: { flex: 1.1, borderWidth: 0.8, borderColor: RULE },
+  leaveDates: { flex: 0.9, borderWidth: 0.8, borderColor: RULE, padding: 4, minHeight: 48 },
+  signBox: { width: 150, borderWidth: 0.8, borderColor: RULE, padding: 4, minHeight: 48 },
+  legal: { marginTop: 6, fontSize: 6, color: GRAY, maxWidth: "70%" },
 });
 
-const EARNING = "EARNING";
-const RETENUE_SECTIONS = ["EMPLOYEE_CONTRIBUTION", "TAX", "DEDUCTION"];
+function shortDate(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if (!m) return formatDate(iso);
+  return `${m[3]}/${m[2]}/${m[1].slice(2)}`;
+}
 
-const SECTION_TITLES: Record<string, string> = {
-  EARNING: "GAINS",
-  EMPLOYEE_CONTRIBUTION: "COTISATIONS SALARIALES",
-  TAX: "IMPOT",
-  DEDUCTION: "AUTRES RETENUES",
-};
+function seniority(hireIso: string | null | undefined, asOfIso: string): string {
+  if (!hireIso) return "—";
+  const hire = new Date(`${hireIso.slice(0, 10)}T00:00:00.000Z`);
+  const asOf = new Date(`${asOfIso.slice(0, 10)}T00:00:00.000Z`);
+  if (Number.isNaN(hire.getTime()) || Number.isNaN(asOf.getTime()) || asOf < hire) return "—";
+  let months =
+    (asOf.getUTCFullYear() - hire.getUTCFullYear()) * 12 + (asOf.getUTCMonth() - hire.getUTCMonth());
+  if (asOf.getUTCDate() < hire.getUTCDate()) months -= 1;
+  const years = Math.floor(months / 12);
+  const rem = months % 12;
+  if (years <= 0 && rem <= 0) return "—";
+  if (years <= 0) return `${rem} mois`;
+  if (rem <= 0) return `${years} an${years > 1 ? "s" : ""}`;
+  return `${years} an${years > 1 ? "s" : ""} et ${rem} mois`;
+}
 
-function Cell({ label, value }: { label: string; value?: string | null }) {
+function Info({ label, value }: { label: string; value?: string | null }) {
   return (
-    <View style={s.cell}>
-      <Text style={s.label}>{label}</Text>
-      <Text style={s.value}>{value || "-"}</Text>
+    <View style={s.infoLine}>
+      <Text style={s.infoLabel}>{label}</Text>
+      <Text style={s.infoValue}>{value || "—"}</Text>
     </View>
   );
 }
 
+type MergedRow = {
+  key: string;
+  code: string;
+  label: string;
+  nombre: string;
+  base: string;
+  tauxS: string;
+  gain: string;
+  retS: string;
+  tauxP: string;
+  retP: string;
+};
+
+function mergeLines(lines: PayslipPdfData["lines"]): MergedRow[] {
+  const order: string[] = [];
+  const map = new Map<string, MergedRow>();
+
+  for (const l of lines) {
+    const amount = Number(l.amount);
+    const isGain = l.section === "EARNING";
+    const isEmp =
+      l.section === "EMPLOYEE_CONTRIBUTION" || l.section === "TAX" || l.section === "DEDUCTION";
+    const isPat = l.section === "EMPLOYER_CONTRIBUTION" || l.section === "EMPLOYER_TAX";
+    if (!isGain && !isEmp && !isPat) continue;
+
+    // Keep gains separate; merge employee/employer charges that share a code.
+    const key = isGain ? `gain:${l.code}:${l.label}` : `chg:${l.code}`;
+    let row = map.get(key);
+    if (!row) {
+      row = {
+        key,
+        code: l.code,
+        label: l.label,
+        nombre: "",
+        base: "",
+        tauxS: "",
+        gain: "",
+        retS: "",
+        tauxP: "",
+        retP: "",
+      };
+      map.set(key, row);
+      order.push(key);
+    } else if (!row.label && l.label) {
+      row.label = l.label;
+    }
+
+    if (l.base) row.base = formatNumber(l.base);
+    if (isGain) {
+      row.nombre = "1";
+      if (l.rate) row.tauxS = formatNumber(l.rate);
+      row.gain = formatFcfa(amount);
+    } else if (isEmp) {
+      if (l.rate) row.tauxS = formatNumber(l.rate);
+      row.retS = formatFcfa(amount);
+    } else if (isPat) {
+      if (l.rate) row.tauxP = formatNumber(l.rate);
+      row.retP = formatFcfa(amount);
+      if (!row.label) row.label = l.label;
+    }
+  }
+
+  return order.map((k) => map.get(k)!);
+}
+
 function PayslipPage({ data }: { data: PayslipPdfData }) {
   const e = data.employee;
-  const periodTitle = `${monthName(data.period.month)} ${data.period.year}`;
-  const sections = [EARNING, ...RETENUE_SECTIONS];
+  const companyTitle = (data.company.legalName || data.company.name).toUpperCase();
+  const employeeCharges =
+    Number(data.totals.employeeContributions) + Number(data.totals.its) + Number(data.totals.deductions);
+  const employerCharges = Number(data.totals.employerContributions) + Number(data.totals.employerTaxes);
+  const rows = mergeLines(data.lines);
 
   return (
     <Page size="A4" style={s.page}>
-      <View style={s.header}>
-        <View>
-          <Text style={s.company}>{data.company.legalName ?? data.company.name}</Text>
-          {data.company.address || data.company.city ? (
-            <Text style={s.muted}>{[data.company.address, data.company.city].filter(Boolean).join(", ")}</Text>
-          ) : null}
-          <Text style={s.muted}>
-            {data.company.cnpsNumber ? `N° CNPS : ${data.company.cnpsNumber}` : ""}
-            {data.company.cnpsNumber && data.company.taxId ? "  |  " : ""}
-            {data.company.taxId ? `N° CC : ${data.company.taxId}` : ""}
-          </Text>
-        </View>
-        <View>
-          <Text style={s.title}>BULLETIN DE PAIE</Text>
-          <Text style={{ textAlign: "right" }}>{periodTitle}</Text>
-          <Text style={[s.muted, { textAlign: "right" }]}>{data.number}</Text>
-          {data.provisional ? <Text style={s.provisional}>PROVISOIRE - NON VALIDE</Text> : null}
-        </View>
-      </View>
-
-      <View style={s.box}>
-        <View style={s.grid}>
-          <Cell label="Salarié" value={`${e.lastName ?? ""} ${e.firstName ?? ""}`.trim()} />
-          <Cell label="Matricule" value={e.matricule} />
-          <Cell label="N° CNPS" value={e.cnpsNumber} />
-          <Cell label="Emploi" value={e.position} />
-          <Cell label="Catégorie" value={e.category} />
-          <Cell label="Service" value={e.department} />
-          <Cell label="Date d'embauche" value={e.hireDate ? formatDate(e.hireDate) : null} />
-          <Cell label="Type de contrat" value={e.contractType} />
-          <Cell label="Nombre de parts" value={e.taxParts} />
-        </View>
-      </View>
-
-      <View style={s.tableHead}>
-        <Text style={s.cLabel}>Désignation</Text>
-        <Text style={s.cNum}>Base</Text>
-        <Text style={s.cNum}>Taux</Text>
-        <Text style={s.cNum}>Gains</Text>
-        <Text style={s.cNum}>Retenues</Text>
-      </View>
-      {sections.map((section) => {
-        const lines = data.lines.filter((l) => l.section === section);
-        if (lines.length === 0) return null;
-        return (
-          <View key={section} wrap={false}>
-            <Text style={s.sectionRow}>{SECTION_TITLES[section]}</Text>
-            {lines.map((l) => {
-              const amount = Number(l.amount);
-              const isGain = section === EARNING;
-              return (
-                <View key={l.code + l.label} style={s.row}>
-                  <Text style={s.cLabel}>{l.label}</Text>
-                  <Text style={s.cNum}>{l.base ? formatNumber(l.base) : ""}</Text>
-                  <Text style={s.cNum}>{l.rate ? formatNumber(l.rate) : ""}</Text>
-                  <Text style={s.cNum}>{isGain ? formatFcfa(amount) : ""}</Text>
-                  <Text style={s.cNum}>{!isGain ? formatFcfa(amount) : ""}</Text>
-                </View>
-              );
-            })}
+      {/* Header */}
+      <View style={s.top}>
+        <View style={s.brand}>
+          {data.company.logoDataUrl ? <Image src={data.company.logoDataUrl} style={s.logo} /> : null}
+          <View>
+            <Text style={s.companyName}>{companyTitle}</Text>
+            {data.company.email ? <Text style={s.companyMeta}>E-mail : {data.company.email}</Text> : null}
+            {data.company.phone ? <Text style={s.companyMeta}>Tél. : {data.company.phone}</Text> : null}
+            <Text style={s.companyMeta}>
+              {[
+                data.company.cnpsNumber ? `CNPS : ${data.company.cnpsNumber}` : null,
+                data.company.taxId ? `CC N° : ${data.company.taxId}` : null,
+              ]
+                .filter(Boolean)
+                .join("   ")}
+            </Text>
+            {data.company.rccm ? <Text style={s.companyMeta}>RCCM : {data.company.rccm}</Text> : null}
           </View>
-        );
-      })}
-
-      <View style={s.totals} wrap={false}>
-        <View style={s.totalBox}>
-          <View style={s.totalRow}><Text>Salaire brut</Text><Text>{formatFcfa(data.totals.gross)}</Text></View>
-          <View style={s.totalRow}><Text>Cotisations salariales</Text><Text>- {formatFcfa(data.totals.employeeContributions)}</Text></View>
-          <View style={s.totalRow}><Text>ITS</Text><Text>- {formatFcfa(data.totals.its)}</Text></View>
-          <View style={s.totalRow}><Text>Autres retenues</Text><Text>- {formatFcfa(data.totals.deductions)}</Text></View>
-          <View style={s.net}><Text>NET A PAYER (FCFA)</Text><Text>{formatFcfa(data.totals.netPay)}</Text></View>
+        </View>
+        <View style={s.titleWrap}>
+          <Text style={s.title}>BULLETIN DE PAIE</Text>
+          <View style={s.periodBlock}>
+            <Text style={s.periodLine}>
+              Période du : {shortDate(data.period.start)} au {shortDate(data.period.end)}
+            </Text>
+            <Text style={s.periodLine}>
+              Paiement le : {shortDate(data.period.end)} {data.paymentLabel}
+            </Text>
+            <Text style={[s.periodLine, { color: GRAY, fontSize: 7 }]}>N° {data.number}</Text>
+            {data.provisional ? <Text style={s.provisional}>PROVISOIRE — NON VALIDÉ</Text> : null}
+          </View>
         </View>
       </View>
 
-      <View style={s.employer} wrap={false}>
-        {data.lines
-          .filter((l) => l.section === "EMPLOYER_CONTRIBUTION" || l.section === "EMPLOYER_TAX")
-          .length > 0 ? (
-          <Text>
-            Charges patronales : {formatFcfa(data.totals.employerContributions)} FCFA - Taxes patronales :{" "}
-            {formatFcfa(data.totals.employerTaxes)} FCFA - Coût total employeur : {formatFcfa(data.totals.employerCost)} FCFA
-          </Text>
-        ) : null}
-        <Text>Net imposable : {formatFcfa(data.totals.netTaxable)} FCFA</Text>
+      {/* Identity */}
+      <View style={s.mid}>
+        <View style={s.leftInfo}>
+          <Info label="N° Séc. Soc." value={e.cnpsNumber} />
+          <Info label="Matricule" value={e.matricule} />
+          <Info label="Ancienneté" value={seniority(e.hireDate, data.period.end)} />
+          <Info label="Emploi" value={e.position} />
+          <Info label="Qualification" value={e.category} />
+          <Info label="Département" value={e.department} />
+          <Info label="Catégorie" value={e.category} />
+          <Info label="Contrat" value={e.contractType} />
+          <Info label="Parts" value={e.taxParts} />
+          <Info label="Entrée" value={e.hireDate ? shortDate(e.hireDate) : null} />
+          <Info label="Établissement" value={e.establishment} />
+        </View>
+        <View style={s.addressBox}>
+          <Text style={s.addressName}>{`${e.lastName ?? ""} ${e.firstName ?? ""}`.trim() || "—"}</Text>
+          {e.matricule ? <Text style={s.addressLine}>Matricule : {e.matricule}</Text> : null}
+          {e.phone ? <Text style={s.addressLine}>Tél. : {e.phone}</Text> : null}
+          {e.email ? <Text style={s.addressLine}>{e.email}</Text> : null}
+          {e.address ? <Text style={s.addressLine}>{e.address}</Text> : null}
+        </View>
       </View>
 
-      <Text style={s.footer} fixed>
-        Bulletin de paie à conserver sans limitation de durée - Montants en francs CFA (FCFA)
+      {/* Main table */}
+      <View style={s.table}>
+        <View style={s.dualHead}>
+          <View style={s.dualPad} />
+          <Text style={s.dualSal}>Part salariale</Text>
+          <Text style={s.dualPat}>Part patronale</Text>
+        </View>
+        <View style={s.thead}>
+          <View style={s.cCode}>
+            <Text style={s.th}>Code</Text>
+          </View>
+          <View style={s.cDes}>
+            <Text style={[s.th, s.left]}>Désignation</Text>
+          </View>
+          <View style={s.cNb}>
+            <Text style={s.th}>Nombre</Text>
+          </View>
+          <View style={s.cBase}>
+            <Text style={s.th}>Base</Text>
+          </View>
+          <View style={s.cTauxS}>
+            <Text style={s.th}>Taux</Text>
+          </View>
+          <View style={s.cGain}>
+            <Text style={s.th}>Gain</Text>
+          </View>
+          <View style={s.cRetS}>
+            <Text style={s.th}>Retenue</Text>
+          </View>
+          <View style={s.cTauxP}>
+            <Text style={s.th}>Taux</Text>
+          </View>
+          <View style={s.cRetP}>
+            <Text style={s.th}>Retenue</Text>
+          </View>
+        </View>
+
+        {rows.map((r) => (
+          <View key={r.key} style={s.tr} wrap={false}>
+            <View style={s.cCode}>
+              <Text style={[s.tdCode, s.left]}>{r.code}</Text>
+            </View>
+            <View style={s.cDes}>
+              <Text style={[s.td, s.left]}>{r.label}</Text>
+            </View>
+            <View style={s.cNb}>
+              <Text style={[s.td, s.right]}>{r.nombre}</Text>
+            </View>
+            <View style={s.cBase}>
+              <Text style={[s.td, s.right]}>{r.base}</Text>
+            </View>
+            <View style={s.cTauxS}>
+              <Text style={[s.td, s.right]}>{r.tauxS}</Text>
+            </View>
+            <View style={s.cGain}>
+              <Text style={[s.td, s.right]}>{r.gain}</Text>
+            </View>
+            <View style={s.cRetS}>
+              <Text style={[s.td, s.right]}>{r.retS}</Text>
+            </View>
+            <View style={s.cTauxP}>
+              <Text style={[s.td, s.right]}>{r.tauxP}</Text>
+            </View>
+            <View style={s.cRetP}>
+              <Text style={[s.td, s.right]}>{r.retP}</Text>
+            </View>
+          </View>
+        ))}
+
+        <View style={s.totalRow} wrap={false}>
+          <Text style={s.totalLabel}>Total Brut</Text>
+          <Text style={[s.td, s.cTauxS]} />
+          <Text style={[s.td, s.cGain, s.right, s.bold]}>{formatFcfa(data.totals.gross)}</Text>
+          <Text style={[s.td, s.cRetS]} />
+          <Text style={[s.td, s.cTauxP]} />
+          <Text style={[s.td, s.cRetP]} />
+        </View>
+        <View style={[s.totalRow, { borderBottomWidth: 0 }]} wrap={false}>
+          <Text style={s.totalLabel}>Total Cotisations</Text>
+          <Text style={[s.td, s.cTauxS]} />
+          <Text style={[s.td, s.cGain]} />
+          <Text style={[s.td, s.cRetS, s.right, s.bold]}>{formatFcfa(employeeCharges)}</Text>
+          <Text style={[s.td, s.cTauxP]} />
+          <Text style={[s.td, s.cRetP, s.right, s.bold]}>{formatFcfa(employerCharges)}</Text>
+        </View>
+      </View>
+
+      {/* Cumuls + Net */}
+      <View style={s.bottom} wrap={false}>
+        <View style={s.cumuls}>
+          <Text style={s.boxHead}>Cumuls</Text>
+          <View style={s.cumulsBody}>
+            <View style={s.cumulsLab}>
+              <Text style={[s.cell, s.bold]}> </Text>
+              <Text style={s.cell}>Salaire brut</Text>
+              <Text style={s.cell}>Charges salariales</Text>
+              <Text style={s.cell}>Charges patronales</Text>
+              <Text style={s.cell}>Net imposable</Text>
+            </View>
+            <View style={s.cumulsVal}>
+              <Text style={[s.cell, s.bold, s.center]}>Période</Text>
+              <Text style={[s.cell, s.right]}>{formatFcfa(data.cumuls.periodGross)}</Text>
+              <Text style={[s.cell, s.right]}>{formatFcfa(data.cumuls.periodEmployeeCharges)}</Text>
+              <Text style={[s.cell, s.right]}>{formatFcfa(data.cumuls.periodEmployerCharges)}</Text>
+              <Text style={[s.cell, s.right]}>{formatFcfa(data.cumuls.periodNetTaxable)}</Text>
+            </View>
+            <View style={s.cumulsVal}>
+              <Text style={[s.cell, s.bold, s.center]}>Année</Text>
+              <Text style={[s.cell, s.right]}>{formatFcfa(data.cumuls.yearGross)}</Text>
+              <Text style={[s.cell, s.right]}>{formatFcfa(data.cumuls.yearEmployeeCharges)}</Text>
+              <Text style={[s.cell, s.right]}>{formatFcfa(data.cumuls.yearEmployerCharges)}</Text>
+              <Text style={[s.cell, s.right]}>{formatFcfa(data.cumuls.yearNetTaxable)}</Text>
+            </View>
+          </View>
+        </View>
+        <View style={s.netBox}>
+          <Text style={s.netLabel}>Net à payer</Text>
+          <Text style={s.netValue}>{formatFcfa(data.totals.netPay)}</Text>
+        </View>
+      </View>
+
+      {/* Leave + signature */}
+      <View style={s.footRow} wrap={false}>
+        <View style={s.leaveBox}>
+          <Text style={s.boxHead}>Compteurs</Text>
+          <View style={s.cumulsBody}>
+            <View style={{ width: "34%" }}>
+              <Text style={[s.cell, s.bold]}> </Text>
+              <Text style={s.cell}>Congés</Text>
+            </View>
+            <View style={{ width: "22%", borderLeftWidth: 0.4, borderLeftColor: HAIR }}>
+              <Text style={[s.cell, s.bold, s.center]}>Pris</Text>
+              <Text style={[s.cell, s.center]}>{data.leave?.taken ?? "—"}</Text>
+            </View>
+            <View style={{ width: "22%", borderLeftWidth: 0.4, borderLeftColor: HAIR }}>
+              <Text style={[s.cell, s.bold, s.center]}>Restant</Text>
+              <Text style={[s.cell, s.center]}>{data.leave?.remaining ?? "—"}</Text>
+            </View>
+            <View style={{ width: "22%", borderLeftWidth: 0.4, borderLeftColor: HAIR }}>
+              <Text style={[s.cell, s.bold, s.center]}>Acquis</Text>
+              <Text style={[s.cell, s.center]}>{data.leave?.accrued ?? "—"}</Text>
+            </View>
+          </View>
+        </View>
+        <View style={s.leaveDates}>
+          <Text style={{ fontSize: 6.5, color: GRAY, marginBottom: 4 }}>Dates de congés</Text>
+        </View>
+        <View style={s.signBox}>
+          <Text style={{ fontSize: 6.5, color: GRAY }}>Cachet et signature du Gérant</Text>
+        </View>
+      </View>
+
+      <Text style={s.legal}>
+        Pour vous aider à faire valoir vos droits, conservez ce bulletin de paie sans limitation de durée.
+        {data.company.address || data.company.city
+          ? ` — ${[data.company.address, data.company.city].filter(Boolean).join(", ")}`
+          : ""}
       </Text>
     </Page>
   );

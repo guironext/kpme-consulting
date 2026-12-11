@@ -25,10 +25,13 @@ export interface EmployeeFormValues {
   birthPlace?: string | null;
   nationality?: string | null;
   maritalStatus?: string;
+  childrenCount?: string;
   taxParts?: string;
   email?: string | null;
   phone?: string | null;
   address?: string | null;
+  emergencyContactName?: string | null;
+  emergencyContactPhone?: string | null;
   cnpsNumber?: string | null;
   hireDate?: string;
   seniorityDate?: string;
@@ -111,6 +114,16 @@ export function EmployeeForm({
               ))}
             </Select>
           </Field>
+          <Field label="Nombre d'enfants" name="childrenCount">
+            <Input
+              id="childrenCount"
+              name="childrenCount"
+              inputMode="numeric"
+              defaultValue={v.childrenCount ?? "0"}
+              min={0}
+              max={20}
+            />
+          </Field>
           <Field
             label="Nombre de parts (quotient familial)"
             name="taxParts"
@@ -124,14 +137,20 @@ export function EmployeeForm({
       <Card>
         <CardHeader title="Coordonnées" />
         <CardBody className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <Field label="Adresse" name="address" className="sm:col-span-2 lg:col-span-3">
+            <Input id="address" name="address" defaultValue={v.address ?? ""} />
+          </Field>
           <Field label="E-mail" name="email">
             <Input id="email" name="email" type="email" defaultValue={v.email ?? ""} />
           </Field>
           <Field label="Téléphone" name="phone">
             <Input id="phone" name="phone" defaultValue={v.phone ?? ""} />
           </Field>
-          <Field label="Adresse" name="address">
-            <Input id="address" name="address" defaultValue={v.address ?? ""} />
+          <Field label="Personne à prévenir" name="emergencyContactName">
+            <Input id="emergencyContactName" name="emergencyContactName" defaultValue={v.emergencyContactName ?? ""} />
+          </Field>
+          <Field label="Tél. personne à prévenir" name="emergencyContactPhone">
+            <Input id="emergencyContactPhone" name="emergencyContactPhone" defaultValue={v.emergencyContactPhone ?? ""} />
           </Field>
         </CardBody>
       </Card>

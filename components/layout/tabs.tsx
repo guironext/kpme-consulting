@@ -9,7 +9,9 @@ export function Tabs({ items }: { items: Array<{ href: string; label: string }> 
   return (
     <nav aria-label="Sections" className="mb-6 flex gap-1 overflow-x-auto border-b border-border">
       {items.map((item) => {
-        const active = item.href === "/settings" ? pathname === "/settings" : pathname.startsWith(item.href);
+        // Root "Société" tab must not stay active on nested settings sections.
+        const isSectionRoot = item.href === "/settings" || item.href.endsWith("/parametres");
+        const active = isSectionRoot ? pathname === item.href : pathname === item.href || pathname.startsWith(`${item.href}/`);
         return (
           <Link
             key={item.href}

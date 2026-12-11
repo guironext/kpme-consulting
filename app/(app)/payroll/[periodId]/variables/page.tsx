@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { VariablesGrid, type GridColumn, type GridRow } from "@/components/payroll/variables-grid";
 import { buttonVariants } from "@/components/ui/button";
 import { EmptyState, Notice, PageHeader } from "@/components/ui/page";
+import { pathsFor } from "@/lib/auth/app-paths";
 import { requirePagePermission } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { periodLabel } from "@/lib/format";
@@ -20,6 +21,7 @@ export default async function VariablesPage({ params }: { params: Promise<{ peri
   const { periodId } = await params;
   const session = await requirePagePermission("payroll:read");
   const orgId = session.organizationId;
+  const payrollBase = pathsFor(session.role).payroll;
 
   const period = await db.payrollPeriod.findFirst({ where: { id: periodId, organizationId: orgId } });
   if (!period) notFound();
@@ -75,7 +77,7 @@ export default async function VariablesPage({ params }: { params: Promise<{ peri
       <PageHeader
         title={`Variables — ${periodLabel(period.year, period.month)}`}
         description="Heures supplémentaires, primes, absences, avances : une ligne par salarié, une colonne par rubrique."
-        actions={<Link href={`/payroll/${periodId}`} className={buttonVariants({ variant: "outline" })}>Retour à la période</Link>}
+        actions={<Link href={`${payrollBase}/${periodId}`} className={buttonVariants({ variant: "outline" })}>Retour à la période</Link>}
       />
       {locked ? (
         <Notice tone="info" className="mb-4">

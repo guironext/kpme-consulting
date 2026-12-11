@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
+    "db:studio": "node --import tsx scripts/prisma-studio.ts",
     "admin:provision": "tsx --conditions=react-server scripts/provision-admin.ts",
     "db:seed": "tsx --conditions=react-server prisma/seed.ts",
     "postinstall": "prisma generate"

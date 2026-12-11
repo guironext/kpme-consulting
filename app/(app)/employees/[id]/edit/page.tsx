@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { EmployeeForm } from "@/components/employees/employee-form";
 import { PageHeader } from "@/components/ui/page";
+import { pathsFor } from "@/lib/auth/app-paths";
 import { requirePagePermission } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { loadEmployeeFormOptions } from "@/lib/employees/options";
@@ -20,6 +21,7 @@ export default async function EditEmployeePage({ params }: { params: Promise<{ i
     loadEmployeeFormOptions(session.organizationId),
   ]);
   if (!employee) notFound();
+  const employeesBase = pathsFor(session.role).employees;
 
   return (
     <>
@@ -29,10 +31,13 @@ export default async function EditEmployeePage({ params }: { params: Promise<{ i
         action={updateEmployee.bind(null, employee.id)}
         options={{ ...options, managers: options.managers.filter((m) => m.id !== employee.id) }}
         canSalary={session.permissions.has("employee:salary")}
-        cancelHref={`/employees/${employee.id}`}
+        cancelHref={`${employeesBase}/${employee.id}`}
         values={{
           ...employee,
+          childrenCount: String(employee.childrenCount),
           taxParts: employee.taxParts.toString(),
+          emergencyContactName: employee.emergencyContactName,
+          emergencyContactPhone: employee.emergencyContactPhone,
           birthDate: employee.birthDate ? toIsoDate(employee.birthDate) : undefined,
           hireDate: toIsoDate(employee.hireDate),
           seniorityDate: employee.seniorityDate ? toIsoDate(employee.seniorityDate) : undefined,

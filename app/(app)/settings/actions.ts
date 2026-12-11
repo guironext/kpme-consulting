@@ -10,8 +10,15 @@ import { requirePermission } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { UserError } from "@/lib/errors";
 import { fromIsoDate } from "@/lib/format";
+import { readLogoUpload } from "@/lib/org/logo";
 import { cleanCompanyName, companyKey } from "@/lib/org/name";
 import { formObject, isoDate, optionalText, positiveMoney, requiredText } from "@/lib/validation/common";
+
+function revalidateSettings(subpath?: string) {
+  const suffix = subpath ? `/${subpath}` : "";
+  revalidatePath(`/settings${suffix}`);
+  revalidatePath(`/gestionnaire/parametres${suffix}`);
+}
 
 function uniqueGuard(error: unknown, message: string): never {
   if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") throw new UserError(message);
@@ -23,15 +30,41 @@ function uniqueGuard(error: unknown, message: string): never {
 // ---------------------------------------------------------------------------
 
 const companySchema = z.object({
-  name: requiredText("Nom commercial"),
+  /** Optional when the gestionnaire modal sends raison sociale / sigle instead. */
+  name: optionalText(120),
   legalName: optionalText(200),
+  sigle: optionalText(80),
+  formeJuridique: optionalText(80),
+  activite: optionalText(200),
+  effectif: z
+    .string()
+    .optional()
+    .transform((s) => (s === undefined || s === "" ? undefined : s))
+    .pipe(z.string().regex(/^\d+$/, "Effectif invalide.").optional()),
+  capital: optionalText(80),
+  sirenNgi: optionalText(80),
+  rccm: optionalText(80),
   cnpsNumber: optionalText(40),
-  taxId: optionalText(40),
-  taxRegime: optionalText(80),
+  codeEtablissement: optionalText(40),
+  codeActivite: optionalText(40),
+  banque: optionalText(120),
+  agence: optionalText(120),
+  compte: optionalText(80),
+  etablissementPrincipal: optionalText(200),
+  apeNaf: optionalText(40),
+  codeNaf2008: optionalText(40),
+  adressePostale: optionalText(300),
   address: optionalText(300),
   city: optionalText(80),
-  phone: optionalText(40),
+  codePostal: optionalText(20),
+  codeInsee: optionalText(20),
+  pays: optionalText(80),
   email: z.email("E-mail invalide.").optional(),
+  phone: optionalText(40),
+  tel2: optionalText(40),
+  confidentialite: optionalText(200),
+  taxId: optionalText(40),
+  taxRegime: optionalText(80),
   workAccidentRate: z
     .string()
     .optional()
@@ -44,12 +77,17 @@ export async function updateCompany(_prev: ActionState, formData: FormData): Pro
   const result = await runAction(async () => {
     const session = await requirePermission("settings:write");
     const input = companySchema.parse(formObject(formData));
-    const before = await db.organization.findUniqueOrThrow({ where: { id: session.organizationId } });
-    const name = cleanCompanyName(input.name);
-    const nameKey = companyKey(name);
+    const logo = await readLogoUpload(formData);
+    const removeLogo = formData.get("removeLogo") === "1";
+    const before = await db.organization.findUniqueOrThrow({
+      where: { id: session.organizationId },
+    });
+    const displayName = cleanCompanyName(input.name || input.sigle || input.legalName || before.name);
+    if (!displayName) throw new UserError("Indiquez au moins la raison sociale ou le sigle.");
+    const nameKey = companyKey(displayName);
     // The normalized name is how newcomers find this company at onboarding: it must stay in sync and unique.
     if (nameKey !== before.nameKey) {
-      const taken = await db.organization.findUnique({ where: { nameKey } });
+      const taken = await db.organization.findUnique({ where: { nameKey }, select: { id: true } });
       if (taken && taken.id !== session.organizationId) throw new UserError("Une autre compagnie porte déjà ce nom.");
     }
     try {
@@ -57,21 +95,65 @@ export async function updateCompany(_prev: ActionState, formData: FormData): Pro
         await tx.organization.update({
           where: { id: session.organizationId },
           data: {
-            name,
+            name: displayName,
             nameKey,
             legalName: input.legalName ?? null,
+            sigle: input.sigle ?? null,
+            formeJuridique: input.formeJuridique ?? null,
+            activite: input.activite ?? null,
+            effectif: input.effectif ? Number(input.effectif) : null,
+            capital: input.capital ?? null,
+            sirenNgi: input.sirenNgi ?? null,
+            rccm: input.rccm ?? null,
             cnpsNumber: input.cnpsNumber ?? null,
-            taxId: input.taxId ?? null,
-            taxRegime: input.taxRegime ?? null,
+            codeEtablissement: input.codeEtablissement ?? null,
+            codeActivite: input.codeActivite ?? null,
+            banque: input.banque ?? null,
+            agence: input.agence ?? null,
+            compte: input.compte ?? null,
+            etablissementPrincipal: input.etablissementPrincipal ?? null,
+            apeNaf: input.apeNaf ?? null,
+            codeNaf2008: input.codeNaf2008 ?? null,
+            adressePostale: input.adressePostale ?? null,
             address: input.address ?? null,
             city: input.city ?? null,
-            phone: input.phone ?? null,
+            codePostal: input.codePostal ?? null,
+            codeInsee: input.codeInsee ?? null,
+            pays: input.pays ?? null,
             email: input.email ?? null,
-            // Stored as a fraction (2 % → 0.02).
-            workAccidentRate: input.workAccidentRate ? String(Number(input.workAccidentRate) / 100) : null,
+            phone: input.phone ?? null,
+            tel2: input.tel2 ?? null,
+            confidentialite: input.confidentialite ?? null,
+            ...(logo
+              ? { logoMimeType: logo.mimeType, logoBytes: new Uint8Array(logo.bytes) }
+              : removeLogo
+                ? { logoMimeType: null, logoBytes: null }
+                : {}),
+            // Legacy admin-settings fields: only touch when the form actually sent them.
+            ...(formData.has("taxId") ? { taxId: input.taxId ?? null } : {}),
+            ...(formData.has("taxRegime") ? { taxRegime: input.taxRegime ?? null } : {}),
+            ...(formData.has("workAccidentRate")
+              ? {
+                  workAccidentRate: input.workAccidentRate
+                    ? String(Number(input.workAccidentRate) / 100)
+                    : null,
+                }
+              : {}),
           },
         });
-        await audit(session, { action: "organization.update", entity: "Organization", entityId: session.organizationId, summary: "Mise à jour de la société.", before, after: input }, tx);
+        const { logoBytes: _logoBytes, ...beforeSafe } = before;
+        await audit(
+          session,
+          {
+            action: "organization.update",
+            entity: "Organization",
+            entityId: session.organizationId,
+            summary: "Mise à jour de la société.",
+            before: { ...beforeSafe, hasLogo: Boolean(before.logoMimeType) },
+            after: { ...input, logoUpdated: Boolean(logo), logoRemoved: removeLogo && !logo },
+          },
+          tx,
+        );
       });
     } catch (error) {
       uniqueGuard(error, "Une autre compagnie porte déjà ce nom.");
@@ -79,8 +161,9 @@ export async function updateCompany(_prev: ActionState, formData: FormData): Pro
     return { message: "Société enregistrée." };
   });
   if (result?.ok) {
-    revalidatePath("/settings");
+    revalidateSettings();
     revalidatePath("/gestionnaire");
+    revalidatePath("/api/organization/logo");
   }
   return result;
 }
@@ -89,11 +172,19 @@ export async function updateCompany(_prev: ActionState, formData: FormData): Pro
 // Structure
 // ---------------------------------------------------------------------------
 
+const structureCode = optionalText(30);
+
 const structureSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("establishment"), name: requiredText("Nom"), address: optionalText(300) }),
-  z.object({ kind: z.literal("department"), name: requiredText("Nom"), code: optionalText(20) }),
-  z.object({ kind: z.literal("position"), name: requiredText("Intitulé") }),
-  z.object({ kind: z.literal("category"), code: requiredText("Catégorie", 10), step: optionalText(10), label: optionalText(80), minimumSalary: positiveMoney.optional() }),
+  z.object({ kind: z.literal("establishment"), name: requiredText("Nom"), code: structureCode, address: optionalText(300) }),
+  z.object({ kind: z.literal("department"), name: requiredText("Nom"), code: structureCode }),
+  z.object({ kind: z.literal("position"), name: requiredText("Intitulé"), code: structureCode }),
+  z.object({
+    kind: z.literal("category"),
+    code: requiredText("Code", 30),
+    step: optionalText(10),
+    label: optionalText(80),
+    minimumSalary: positiveMoney.optional(),
+  }),
 ]);
 
 export async function addStructure(_prev: ActionState, formData: FormData): Promise<ActionState> {
@@ -107,21 +198,44 @@ export async function addStructure(_prev: ActionState, formData: FormData): Prom
         let label: string;
         switch (input.kind) {
           case "establishment":
-            id = (await tx.establishment.create({ data: { organizationId, name: input.name, address: input.address ?? null } })).id;
+            id = (
+              await tx.establishment.create({
+                data: {
+                  organizationId,
+                  name: input.name,
+                  code: input.code ?? null,
+                  address: input.address ?? null,
+                },
+              })
+            ).id;
             label = `l'établissement ${input.name}`;
             break;
           case "department":
-            id = (await tx.department.create({ data: { organizationId, name: input.name, code: input.code ?? null } })).id;
+            id = (
+              await tx.department.create({
+                data: { organizationId, name: input.name, code: input.code ?? null },
+              })
+            ).id;
             label = `le service ${input.name}`;
             break;
           case "position":
-            id = (await tx.position.create({ data: { organizationId, title: input.name } })).id;
+            id = (
+              await tx.position.create({
+                data: { organizationId, title: input.name, code: input.code ?? null },
+              })
+            ).id;
             label = `le poste ${input.name}`;
             break;
           case "category":
             id = (
               await tx.salaryCategory.create({
-                data: { organizationId, code: input.code, step: input.step ?? "", label: input.label ?? null, minimumSalary: input.minimumSalary ?? null },
+                data: {
+                  organizationId,
+                  code: input.code,
+                  step: input.step ?? "",
+                  label: input.label ?? null,
+                  minimumSalary: input.minimumSalary ?? null,
+                },
               })
             ).id;
             label = `la catégorie ${input.code}${input.step ?? ""}`;
@@ -130,11 +244,11 @@ export async function addStructure(_prev: ActionState, formData: FormData): Prom
         await audit(session, { action: `${input.kind}.create`, entity: input.kind, entityId: id, summary: `Ajout de ${label}.`, after: input }, tx);
       });
     } catch (error) {
-      uniqueGuard(error, "Cet élément existe déjà.");
+      uniqueGuard(error, "Cet élément existe déjà (nom ou code).");
     }
     return { message: "Ajouté." };
   });
-  if (result?.ok) revalidatePath("/settings/structure");
+  if (result?.ok) revalidateSettings("structure");
   return result;
 }
 
@@ -151,7 +265,7 @@ export async function deleteStructure(kind: "establishment" | "department" | "po
     const { count } = await del();
     if (count > 0) await audit(session, { action: `${kind}.delete`, entity: kind, entityId: id, summary: `Suppression (${kind}).` }, tx);
   });
-  revalidatePath("/settings/structure");
+  revalidateSettings("structure");
 }
 
 // ---------------------------------------------------------------------------
@@ -225,7 +339,7 @@ export async function createItem(_prev: ActionState, formData: FormData): Promis
     }
     return { message: "Rubrique créée." };
   });
-  if (result?.ok) revalidatePath("/settings/payroll-items");
+  if (result?.ok) revalidateSettings("payroll-items");
   return result;
 }
 
@@ -243,7 +357,7 @@ export async function updateItem(itemId: string, _prev: ActionState, formData: F
     });
     return { message: "Rubrique enregistrée." };
   });
-  if (result?.ok) revalidatePath("/settings/payroll-items");
+  if (result?.ok) revalidateSettings("payroll-items");
   return result;
 }
 
@@ -255,7 +369,7 @@ export async function toggleItem(itemId: string): Promise<void> {
     await tx.payrollItem.update({ where: { id: itemId }, data: { active: !item.active } });
     await audit(session, { action: "item.toggle", entity: "PayrollItem", entityId: itemId, summary: `Rubrique ${item.code} ${item.active ? "désactivée" : "activée"}.` }, tx);
   });
-  revalidatePath("/settings/payroll-items");
+  revalidateSettings("payroll-items");
 }
 
 // ---------------------------------------------------------------------------
@@ -313,7 +427,7 @@ export async function addRuleVersion(_prev: ActionState, formData: FormData): Pr
     }
     return { message: "Nouvelle version enregistrée." };
   });
-  if (result?.ok) revalidatePath("/settings/legal");
+  if (result?.ok) revalidateSettings("legal");
   return result;
 }
 
@@ -358,7 +472,7 @@ export async function addBracketSet(_prev: ActionState, formData: FormData): Pro
     });
     return { message: "Barème enregistré." };
   });
-  if (result?.ok) revalidatePath("/settings/legal");
+  if (result?.ok) revalidateSettings("legal");
   return result;
 }
 
@@ -394,7 +508,7 @@ export async function addReductionSet(_prev: ActionState, formData: FormData): P
     });
     return { message: "Table enregistrée." };
   });
-  if (result?.ok) revalidatePath("/settings/legal");
+  if (result?.ok) revalidateSettings("legal");
   return result;
 }
 
@@ -443,7 +557,7 @@ export async function updateMember(membershipId: string, _prev: ActionState, for
     }
     return { message: "Membre mis à jour." };
   });
-  if (result?.ok) revalidatePath("/settings/members");
+  if (result?.ok) revalidateSettings("members");
   return result;
 }
 
@@ -492,7 +606,7 @@ export async function approveMembership(membershipId: string, _prev: ActionState
     return { message: `Accès de ${who} validé.` };
   });
   if (result?.ok) {
-    revalidatePath("/settings/members");
+    revalidateSettings("members");
     revalidatePath("/dashboard");
     revalidatePath("/onboarding");
     revalidatePath("/home");
@@ -525,7 +639,7 @@ export async function rejectMembership(membershipId: string): Promise<void> {
       after: { status: "REJECTED" },
     }, tx);
   });
-  revalidatePath("/settings/members");
+  revalidateSettings("members");
   revalidatePath("/onboarding");
   revalidatePath("/admin");
 }
@@ -560,7 +674,7 @@ export async function createMemberInvitation(_prev: ActionState, formData: FormD
     };
   });
   if (result?.ok) {
-    revalidatePath("/settings/members");
+    revalidateSettings("members");
     revalidatePath("/admin");
     revalidatePath("/onboarding");
   }
@@ -574,7 +688,7 @@ export async function revokeMemberInvitation(invitationId: string): Promise<void
     userId: session.userId,
     displayName: session.displayName,
   });
-  revalidatePath("/settings/members");
+  revalidateSettings("members");
   revalidatePath("/admin");
   revalidatePath("/onboarding");
 }

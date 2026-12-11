@@ -13,14 +13,12 @@ export function ActionForm({
   action,
   children,
   className,
-  id,
   resetOnSuccess = false,
   onSuccess,
 }: {
   action: Action;
   children: React.ReactNode;
   className?: string;
-  id?: string;
   resetOnSuccess?: boolean;
   onSuccess?: () => void;
 }) {
@@ -36,7 +34,7 @@ export function ActionForm({
   const fieldErrors = state && !state.ok ? (state.fieldErrors ?? {}) : {};
   return (
     <FieldErrorsContext.Provider value={fieldErrors}>
-      <form id={id} ref={formRef} action={formAction} className={className}>
+      <form ref={formRef} action={formAction} className={className}>
         {state && !state.ok ? (
           <Notice tone="danger" className="mb-4">
             {state.error}

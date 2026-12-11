@@ -7,6 +7,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Notice, PageHeader, Stat } from "@/components/ui/page";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
+import { pathsFor } from "@/lib/auth/app-paths";
 import { requirePagePermission } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { formatDateTime, formatFcfa, periodLabel } from "@/lib/format";
@@ -22,6 +23,7 @@ export default async function PeriodPage({ params }: { params: Promise<{ periodI
   const { periodId } = await params;
   const session = await requirePagePermission("payroll:read");
   const has = (p: Parameters<typeof session.permissions.has>[0]) => session.permissions.has(p);
+  const payrollBase = pathsFor(session.role).payroll;
 
   const period = await db.payrollPeriod.findFirst({ where: { id: periodId, organizationId: session.organizationId } });
   if (!period) notFound();
@@ -55,13 +57,13 @@ export default async function PeriodPage({ params }: { params: Promise<{ periodI
         actions={
           <>
             {has("variables:write") || has("payroll:read") ? (
-              <Link href={`/payroll/${periodId}/variables`} className={buttonVariants({ variant: "outline" })}>
+              <Link href={`${payrollBase}/${periodId}/variables`} className={buttonVariants({ variant: "outline" })}>
                 <Grid3x3 className="size-4" aria-hidden /> Variables
               </Link>
             ) : null}
             {payslips.length > 0 ? (
               <>
-                <Link href={`/payroll/${periodId}/livre`} className={buttonVariants({ variant: "outline" })}>
+                <Link href={`${payrollBase}/${periodId}/livre`} className={buttonVariants({ variant: "outline" })}>
                   <BookOpen className="size-4" aria-hidden /> Livre de paie
                 </Link>
                 {has("export:read") ? (
@@ -158,7 +160,7 @@ export default async function PeriodPage({ params }: { params: Promise<{ periodI
                   {payslips.map((p) => (
                     <Tr key={p.id}>
                       <Td>
-                        <Link href={`/payroll/${periodId}/payslips/${p.id}`} className="font-medium text-primary hover:underline">
+                        <Link href={`${payrollBase}/${periodId}/payslips/${p.id}`} className="font-medium text-primary hover:underline">
                           {p.employee.lastName} {p.employee.firstName}
                         </Link>
                         <span className="ml-2 font-mono text-xs text-muted-foreground">{p.employee.matricule}</span>

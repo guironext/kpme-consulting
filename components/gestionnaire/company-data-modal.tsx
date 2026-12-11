@@ -1,65 +1,124 @@
 "use client";
 
-import { useId, useState } from "react";
-import { Building2, MapPin, Scale } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Building2, ImagePlus, Landmark, MapPinned, Scale } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { updateCompany } from "@/app/(app)/settings/actions";
 import { ActionForm } from "@/components/ui/action-form";
 import { buttonVariants, Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
-import { Input } from "@/components/ui/form";
+import { Input, Textarea } from "@/components/ui/form";
 import { Modal } from "@/components/ui/modal";
 import { SubmitButton } from "@/components/ui/submit-button";
+import type { CompanyFormValues } from "@/lib/org/company-form";
 import { cn } from "@/lib/utils";
 
-export type CompanyFormValues = {
-  name: string;
-  legalName: string;
-  cnpsNumber: string;
-  taxId: string;
-  taxRegime: string;
-  workAccidentRate: string;
-  address: string;
-  city: string;
-  phone: string;
-  email: string;
-};
+export type { CompanyFormValues };
 
-function SectionTitle({
-  icon: Icon,
-  title,
-  text,
-}: {
-  icon: typeof Building2;
-  title: string;
-  text: string;
-}) {
+const fieldControl =
+  "h-11 rounded-xl border-[#dde3e0] bg-white shadow-none transition-[border-color,box-shadow] placeholder:text-[#9aaba3] hover:border-[#c5d0cb] focus-visible:border-[#0b6b4f] focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-[#0b6b4f]/25";
+
+function LogoField({ hasLogo, logoVersion }: { hasLogo: boolean; logoVersion: string }) {
+  const [preview, setPreview] = useState<string | null>(null);
+  const [remove, setRemove] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (preview) URL.revokeObjectURL(preview);
+    };
+  }, [preview]);
+
+  const shown = !remove && (preview || (hasLogo ? `/api/organization/logo?v=${encodeURIComponent(logoVersion)}` : null));
+
   return (
-    <div className="mb-3.5 flex items-start gap-3">
-      <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl bg-[#fff1e6] text-[#c2410c]">
-        <Icon className="size-4" aria-hidden />
-      </span>
-      <div>
-        <p className="text-sm font-semibold text-[#14201b]">{title}</p>
-        <p className="text-xs leading-relaxed text-[#5b6b64]">{text}</p>
+    <Field
+      label="Logo de la société"
+      name="logo"
+      hint="PNG, JPEG ou WebP — 1 Mo max. Affiché sur la fiche et les documents."
+      className="sm:col-span-2"
+    >
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="grid size-20 shrink-0 place-items-center overflow-hidden rounded-2xl border border-[#dde3e0] bg-[#f7faf8]">
+          {shown ? (
+            // eslint-disable-next-line @next/next/no-img-element -- dynamic blob / API logo URL
+            <img src={shown} alt="Logo de la société" className="size-full object-contain p-1.5" />
+          ) : (
+            <ImagePlus className="size-6 text-[#8fa89f]" aria-hidden />
+          )}
+        </div>
+        <div className="min-w-0 flex-1 space-y-2">
+          <Input
+            id="logo"
+            name="logo"
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            className={cn(fieldControl, "cursor-pointer py-2 file:mr-3 file:rounded-lg file:border-0 file:bg-[#e3f2ec] file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-[#0b6b4f]")}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              setRemove(false);
+              setPreview((prev) => {
+                if (prev) URL.revokeObjectURL(prev);
+                return file ? URL.createObjectURL(file) : null;
+              });
+            }}
+          />
+          {hasLogo || preview ? (
+            <label className="inline-flex items-center gap-2 text-sm text-[#5b6b64]">
+              <input
+                type="checkbox"
+                name="removeLogo"
+                value="1"
+                checked={remove}
+                onChange={(e) => {
+                  setRemove(e.target.checked);
+                  if (e.target.checked) {
+                    setPreview((prev) => {
+                      if (prev) URL.revokeObjectURL(prev);
+                      return null;
+                    });
+                    const input = document.getElementById("logo") as HTMLInputElement | null;
+                    if (input) input.value = "";
+                  }
+                }}
+                className="size-4 rounded border-[#c5d0cb] text-[#0b6b4f] focus:ring-[#0b6b4f]"
+              />
+              Supprimer le logo actuel
+            </label>
+          ) : null}
+        </div>
       </div>
+    </Field>
+  );
+}
+
+const TABS = [
+  { id: "identite", label: "Identité", icon: Building2 },
+  { id: "immat", label: "Immatriculation", icon: Scale },
+  { id: "banque", label: "Banque", icon: Landmark },
+  { id: "adresse", label: "Adresse", icon: MapPinned },
+] as const;
+
+type TabId = (typeof TABS)[number]["id"];
+
+function Fields({ children, hidden }: { children: React.ReactNode; hidden?: boolean }) {
+  return (
+    <div className={cn("grid gap-4 sm:grid-cols-2", hidden && "hidden")} aria-hidden={hidden || undefined}>
+      {children}
     </div>
   );
 }
 
-const fieldInput =
-  "h-11 rounded-xl border-[#e3e8e5] bg-[#fafbfa] px-3.5 shadow-none transition-colors placeholder:text-[#9aa8a2] focus-visible:border-[#0b6b4f]/45 focus-visible:bg-white focus-visible:outline-[#0b6b4f]";
-
 export function CompanyDataButton({
   company,
-  incomplete,
   triggerClassName,
+  triggerLabel = "Données société",
 }: {
   company: CompanyFormValues;
-  incomplete?: boolean;
   triggerClassName?: string;
+  triggerLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const uid = useId();
+  const [tab, setTab] = useState<TabId>("identite");
 
   return (
     <>
@@ -67,121 +126,208 @@ export function CompanyDataButton({
         type="button"
         variant="outline"
         size="lg"
-        className={cn(
-          "relative border-[#e3e8e5] bg-white text-[#14201b] hover:border-[#0b6b4f]/35 hover:bg-[#f7faf8]",
-          incomplete && "border-[#c2410c]/40 ring-2 ring-[#fff1e6]",
-          triggerClassName,
-        )}
-        onClick={() => setOpen(true)}
+        className={cn("bg-white", triggerClassName)}
+        onClick={() => {
+          setTab("identite");
+          setOpen(true);
+        }}
       >
-        <Building2 className="size-4 text-[#c2410c]" aria-hidden />
-        Données société
-        {incomplete ? (
-          <span className="absolute -top-1.5 -right-1.5 size-2.5 rounded-full bg-[#c2410c] ring-2 ring-white" aria-hidden />
-        ) : null}
+        <Building2 className="size-4" aria-hidden />
+        {triggerLabel}
       </Button>
 
       <Modal
         open={open}
         onClose={() => setOpen(false)}
-        title="Données de la société"
-        description="Ces informations apparaissent sur les bulletins, le livre de paie et les états officiels."
+        title="Fiche société"
+        description="Renseignez les informations reprises sur les bulletins et les états de paie."
+        className="max-w-3xl"
+        bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden bg-white p-0"
       >
         <ActionForm
           action={updateCompany}
-          className="space-y-8"
+          className="flex min-h-0 flex-1 flex-col"
           onSuccess={() => {
-            window.setTimeout(() => setOpen(false), 700);
+            window.setTimeout(() => setOpen(false), 650);
           }}
         >
-          <section>
-            <SectionTitle icon={Building2} title="Identité" text="Nom affiché et raison sociale." />
-            <div className="grid gap-3.5 sm:grid-cols-2">
-              <Field label="Nom commercial *" name="name" id={`${uid}-name`}>
-                <Input id={`${uid}-name`} name="name" defaultValue={company.name} required className={fieldInput} />
-              </Field>
-              <Field label="Raison sociale" name="legalName" id={`${uid}-legalName`}>
+          <div className="shrink-0 border-b border-[#eef1ef] bg-[#fafbfa] px-4 pt-3 sm:px-6">
+            <div role="tablist" aria-label="Sections de la fiche" className="flex gap-1 overflow-x-auto pb-3">
+              {TABS.map((t) => {
+                const Icon: LucideIcon = t.icon;
+                const active = tab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setTab(t.id)}
+                    className={cn(
+                      "inline-flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition-colors",
+                      active
+                        ? "bg-white text-[#0b6b4f] shadow-sm ring-1 ring-[#e3e8e5]"
+                        : "text-[#5b6b64] hover:bg-white/70 hover:text-[#14201b]",
+                    )}
+                  >
+                    <Icon className={cn("size-3.5", active ? "text-[#c2410c]" : "text-[#8fa89f]")} aria-hidden />
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6 sm:py-6">
+            <Fields hidden={tab !== "identite"}>
+              <LogoField hasLogo={company.hasLogo} logoVersion={company.logoVersion} />
+              <Field label="Raison sociale *" name="legalName" className="sm:col-span-2">
                 <Input
-                  id={`${uid}-legalName`}
+                  id="legalName"
                   name="legalName"
                   defaultValue={company.legalName}
-                  className={fieldInput}
+                  required={tab === "identite"}
+                  className={fieldControl}
                 />
               </Field>
-            </div>
-          </section>
+              <Field label="Sigle" name="sigle">
+                <Input id="sigle" name="sigle" defaultValue={company.sigle} className={fieldControl} />
+              </Field>
+              <Field label="Forme juridique" name="formeJuridique">
+                <Input
+                  id="formeJuridique"
+                  name="formeJuridique"
+                  defaultValue={company.formeJuridique}
+                  placeholder="SARL, SA, SAS…"
+                  className={fieldControl}
+                />
+              </Field>
+              <Field label="Activité" name="activite" className="sm:col-span-2">
+                <Input id="activite" name="activite" defaultValue={company.activite} className={fieldControl} />
+              </Field>
+              <Field label="Effectif" name="effectif">
+                <Input id="effectif" name="effectif" inputMode="numeric" defaultValue={company.effectif} className={fieldControl} />
+              </Field>
+              <Field label="Au capital de" name="capital">
+                <Input
+                  id="capital"
+                  name="capital"
+                  defaultValue={company.capital}
+                  placeholder="10 000 000 FCFA"
+                  className={fieldControl}
+                />
+              </Field>
+            </Fields>
 
-          <section>
-            <SectionTitle icon={Scale} title="Identifiants légaux" text="CNPS, fiscalité et taux AT." />
-            <div className="grid gap-3.5 sm:grid-cols-2">
-              <Field label="N° CNPS employeur" name="cnpsNumber" id={`${uid}-cnpsNumber`}>
+            <Fields hidden={tab !== "immat"}>
+              <Field label="SIREN + NGI" name="sirenNgi">
+                <Input id="sirenNgi" name="sirenNgi" defaultValue={company.sirenNgi} className={fieldControl} />
+              </Field>
+              <Field label="RCCM" name="rccm">
+                <Input id="rccm" name="rccm" defaultValue={company.rccm} className={fieldControl} />
+              </Field>
+              <Field label="N° compte contribuable" name="taxId">
+                <Input id="taxId" name="taxId" defaultValue={company.taxId} className={fieldControl} />
+              </Field>
+              <Field label="CNPS" name="cnpsNumber">
+                <Input id="cnpsNumber" name="cnpsNumber" defaultValue={company.cnpsNumber} className={fieldControl} />
+              </Field>
+              <Field label="Code établissement" name="codeEtablissement">
                 <Input
-                  id={`${uid}-cnpsNumber`}
-                  name="cnpsNumber"
-                  defaultValue={company.cnpsNumber}
-                  className={fieldInput}
+                  id="codeEtablissement"
+                  name="codeEtablissement"
+                  defaultValue={company.codeEtablissement}
+                  className={fieldControl}
                 />
               </Field>
-              <Field label="N° compte contribuable" name="taxId" id={`${uid}-taxId`}>
-                <Input id={`${uid}-taxId`} name="taxId" defaultValue={company.taxId} className={fieldInput} />
+              <Field label="Code activité" name="codeActivite">
+                <Input id="codeActivite" name="codeActivite" defaultValue={company.codeActivite} className={fieldControl} />
               </Field>
-              <Field label="Régime d'imposition" name="taxRegime" id={`${uid}-taxRegime`}>
+              <Field label="APE / NAF" name="apeNaf">
+                <Input id="apeNaf" name="apeNaf" defaultValue={company.apeNaf} className={fieldControl} />
+              </Field>
+              <Field label="Code NAF 2008" name="codeNaf2008">
+                <Input id="codeNaf2008" name="codeNaf2008" defaultValue={company.codeNaf2008} className={fieldControl} />
+              </Field>
+              <Field label="Établissement principal" name="etablissementPrincipal">
                 <Input
-                  id={`${uid}-taxRegime`}
-                  name="taxRegime"
-                  defaultValue={company.taxRegime}
-                  placeholder="Réel normal, RSI…"
-                  className={fieldInput}
+                  id="etablissementPrincipal"
+                  name="etablissementPrincipal"
+                  defaultValue={company.etablissementPrincipal}
+                  className={fieldControl}
                 />
               </Field>
-              <Field
-                label="Taux accident du travail (%)"
-                name="workAccidentRate"
-                id={`${uid}-workAccidentRate`}
-                hint="Habituellement 2 à 5 %. Vide = taux légal."
-              >
-                <Input
-                  id={`${uid}-workAccidentRate`}
-                  name="workAccidentRate"
-                  inputMode="decimal"
-                  defaultValue={company.workAccidentRate}
-                  className={fieldInput}
-                />
-              </Field>
-            </div>
-          </section>
+            </Fields>
 
-          <section>
-            <SectionTitle icon={MapPin} title="Coordonnées" text="Contact repris sur les documents." />
-            <div className="grid gap-3.5 sm:grid-cols-2">
-              <Field label="Adresse" name="address" id={`${uid}-address`} className="sm:col-span-2">
-                <Input id={`${uid}-address`} name="address" defaultValue={company.address} className={fieldInput} />
+            <Fields hidden={tab !== "banque"}>
+              <Field label="Banque" name="banque">
+                <Input id="banque" name="banque" defaultValue={company.banque} className={fieldControl} />
               </Field>
-              <Field label="Ville" name="city" id={`${uid}-city`}>
-                <Input id={`${uid}-city`} name="city" defaultValue={company.city} className={fieldInput} />
+              <Field label="Agence" name="agence">
+                <Input id="agence" name="agence" defaultValue={company.agence} className={fieldControl} />
               </Field>
-              <Field label="Téléphone" name="phone" id={`${uid}-phone`}>
-                <Input id={`${uid}-phone`} name="phone" defaultValue={company.phone} className={fieldInput} />
+              <Field label="Compte" name="compte" className="sm:col-span-2">
+                <Input id="compte" name="compte" defaultValue={company.compte} className={fieldControl} />
               </Field>
-              <Field label="E-mail" name="email" id={`${uid}-email`} className="sm:col-span-2">
-                <Input
-                  id={`${uid}-email`}
-                  name="email"
-                  type="email"
-                  defaultValue={company.email}
-                  className={fieldInput}
+            </Fields>
+
+            <Fields hidden={tab !== "adresse"}>
+              <Field label="Adresse postale" name="adressePostale" className="sm:col-span-2">
+                <Input id="adressePostale" name="adressePostale" defaultValue={company.adressePostale} className={fieldControl} />
+              </Field>
+              <Field label="Adresse complète" name="address" className="sm:col-span-2">
+                <Textarea
+                  id="address"
+                  name="address"
+                  defaultValue={company.address}
+                  rows={3}
+                  className="min-h-[5.5rem] rounded-xl border-[#dde3e0] bg-white shadow-none hover:border-[#c5d0cb] focus-visible:border-[#0b6b4f] focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-[#0b6b4f]/25"
                 />
               </Field>
-            </div>
-          </section>
+              <Field label="Commune" name="city">
+                <Input id="city" name="city" defaultValue={company.city} className={fieldControl} />
+              </Field>
+              <Field label="Code postal" name="codePostal">
+                <Input id="codePostal" name="codePostal" defaultValue={company.codePostal} className={fieldControl} />
+              </Field>
+              <Field label="Code INSEE" name="codeInsee">
+                <Input id="codeInsee" name="codeInsee" defaultValue={company.codeInsee} className={fieldControl} />
+              </Field>
+              <Field label="Pays" name="pays">
+                <Input id="pays" name="pays" defaultValue={company.pays || "Côte d'Ivoire"} className={fieldControl} />
+              </Field>
+              <Field label="E-mail" name="email">
+                <Input id="email" name="email" type="email" defaultValue={company.email} className={fieldControl} />
+              </Field>
+              <Field label="Tél. 1" name="phone">
+                <Input id="phone" name="phone" defaultValue={company.phone} className={fieldControl} />
+              </Field>
+              <Field label="Tél. 2" name="tel2">
+                <Input id="tel2" name="tel2" defaultValue={company.tel2} className={fieldControl} />
+              </Field>
+              <Field label="Confidentialité" name="confidentialite" className="sm:col-span-2">
+                <Input
+                  id="confidentialite"
+                  name="confidentialite"
+                  defaultValue={company.confidentialite}
+                  placeholder="Mention ou niveau de confidentialité"
+                  className={fieldControl}
+                />
+              </Field>
+            </Fields>
+          </div>
 
-          <div className="flex flex-col-reverse gap-2 border-t border-[#e8ecea] pt-5 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-center text-xs text-[#5b6b64] sm:text-left">Les champs marqués * sont obligatoires.</p>
+          <div className="flex shrink-0 flex-col-reverse gap-2 border-t border-[#e8ecea] bg-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <p className="text-center text-xs text-[#8fa89f] sm:text-left">
+              {TABS.find((t) => t.id === tab)?.label} · {TABS.findIndex((t) => t.id === tab) + 1}/{TABS.length}
+            </p>
             <div className="flex flex-col-reverse gap-2 sm:flex-row">
-              <button type="button" className={buttonVariants({ variant: "outline" })} onClick={() => setOpen(false)}>
+              <button type="button" className={buttonVariants({ variant: "outline", size: "lg" })} onClick={() => setOpen(false)}>
                 Annuler
               </button>
-              <SubmitButton pendingLabel="Enregistrement…">Enregistrer la société</SubmitButton>
+              <SubmitButton pendingLabel="Enregistrement…" size="lg" className="min-w-[11rem]">
+                Enregistrer la fiche
+              </SubmitButton>
             </div>
           </div>
         </ActionForm>

@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { runAction, type ActionState } from "@/lib/actions";
 import { audit } from "@/lib/audit";
+import { employeeCachePaths } from "@/lib/auth/app-paths";
 import { requirePermission } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { readImportFile, validateRows, type RowError } from "@/lib/employees/import";
@@ -144,7 +145,7 @@ export async function importEmployees(
       { timeout: 120_000 },
     );
 
-    revalidatePath("/employees");
+    for (const p of employeeCachePaths()) revalidatePath(p);
     report.created = valid.length;
     return { data: report, message: `${valid.length} salarié(s) importé(s).` };
   });

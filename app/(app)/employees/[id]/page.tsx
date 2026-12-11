@@ -11,6 +11,7 @@ import { Input, Select } from "@/components/ui/form";
 import { EmptyState, Notice, PageHeader } from "@/components/ui/page";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
+import { pathsFor } from "@/lib/auth/app-paths";
 import { requireSession } from "@/lib/auth/session";
 import { maskIban } from "@/lib/crypto";
 import { db } from "@/lib/db";
@@ -75,6 +76,8 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
   });
   if (!employee) notFound();
 
+  const employeesBase = pathsFor(session.role).employees;
+  const payrollBase = pathsFor(session.role).payroll;
   const canWrite = has("employee:write");
   const canSalary = has("employee:salary");
   const [items, categories] = canWrite
@@ -84,7 +87,8 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
       ])
     : [[], []];
 
-  const children = employee.dependents.filter((d) => d.relation === "CHILD" && d.taxDependent).length;
+  const dependentChildren = employee.dependents.filter((d) => d.relation === "CHILD" && d.taxDependent).length;
+  const children = employee.childrenCount || dependentChildren;
   const suggested = suggestTaxParts(employee.maritalStatus, children);
   const partsMismatch = Number(employee.taxParts) !== suggested;
   const today = new Date();
@@ -101,7 +105,7 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
         }
         actions={
           canWrite ? (
-            <Link href={`/employees/${employee.id}/edit`} className={buttonVariants({ variant: "outline" })}>
+            <Link href={`${employeesBase}/${employee.id}/edit`} className={buttonVariants({ variant: "outline" })}>
               <Pencil className="size-4" aria-hidden /> Modifier
             </Link>
           ) : null
@@ -124,10 +128,13 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
               <Row label="Naissance">{formatDate(employee.birthDate)} {employee.birthPlace ? `· ${employee.birthPlace}` : ""}</Row>
               <Row label="Nationalité">{employee.nationality ?? "—"}</Row>
               <Row label="Situation familiale">{MARITAL_STATUS[employee.maritalStatus]}</Row>
+              <Row label="Enfants">{employee.childrenCount}</Row>
               <Row label="Parts (ITS)">{employee.taxParts.toString()}</Row>
               <Row label="N° CNPS">{employee.cnpsNumber ?? "—"}</Row>
               <Row label="E-mail">{employee.email ?? "—"}</Row>
               <Row label="Téléphone">{employee.phone ?? "—"}</Row>
+              <Row label="Personne à prévenir">{employee.emergencyContactName ?? "—"}</Row>
+              <Row label="Tél. urgence">{employee.emergencyContactPhone ?? "—"}</Row>
             </dl>
           </CardBody>
         </Card>
@@ -387,7 +394,7 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
                       <Td className="num">{formatFcfa(p.gross)}</Td>
                       <Td className="num font-medium">{formatFcfa(p.netPay)}</Td>
                       <Td className="text-right">
-                        <Link href={`/payroll/${p.periodId}/payslips/${p.id}`} className="text-primary hover:underline">Voir</Link>
+                        <Link href={`${payrollBase}/${p.periodId}/payslips/${p.id}`} className="text-primary hover:underline">Voir</Link>
                       </Td>
                     </Tr>
                   ))}

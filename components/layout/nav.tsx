@@ -2,7 +2,19 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BookOpen, CalendarClock, LayoutDashboard, ScrollText, Settings, ShieldCheck, UserCog, Users, UserRound, Wallet } from "lucide-react";
+import {
+  BookOpen,
+  CalendarClock,
+  FileText,
+  LayoutDashboard,
+  ScrollText,
+  Settings,
+  ShieldCheck,
+  UserCog,
+  Users,
+  UserRound,
+  Wallet,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const ICONS = {
@@ -13,6 +25,7 @@ const ICONS = {
   dashboard: LayoutDashboard,
   employees: Users,
   payroll: CalendarClock,
+  payslips: FileText,
   settings: Settings,
   audit: ScrollText,
   me: UserRound,
@@ -24,15 +37,17 @@ export interface NavItem {
   href: string;
   label: string;
   icon: NavIcon;
+  /** When true, only an exact pathname match counts as active (role homes under nested routes). */
+  exact?: boolean;
 }
 
 export function Nav({ items }: { items: NavItem[] }) {
   const pathname = usePathname();
   return (
     <nav aria-label="Navigation principale" className="flex flex-col gap-0.5">
-      {items.map(({ href, label, icon }) => {
+      {items.map(({ href, label, icon, exact }) => {
         const Icon = ICONS[icon];
-        const active = pathname === href || pathname.startsWith(`${href}/`);
+        const active = exact ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
         return (
           <Link
             key={href}

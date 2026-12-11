@@ -153,16 +153,47 @@ model Organization {
   name             String
   /// Normalized name (trimmed, lower-case, single spaces): lets a newcomer find the company they declare.
   nameKey          String?  @unique
+  /// Raison sociale
   legalName        String?
+  /// Sigle / acronyme
+  sigle            String?
+  formeJuridique   String?
+  activite         String?
+  effectif         Int?
+  /// « Au capital de » (libellé libre, ex. 10 000 000 FCFA)
+  capital          String?
+  /// SIREN + NGI
+  sirenNgi         String?
+  rccm             String?
   cnpsNumber       String?
-  taxId            String? // n° compte contribuable
-  taxRegime        String?
+  codeEtablissement String?
+  codeActivite     String?
+  banque           String?
+  agence           String?
+  compte           String?
+  etablissementPrincipal String?
+  apeNaf           String?
+  codeNaf2008      String?
+  adressePostale   String?
+  /// Adresse complète
   address          String?
+  /// Commune
   city             String?
-  phone            String?
+  codePostal       String?
+  codeInsee        String?
+  pays             String?
   email            String?
+  /// Tél. 1
+  phone            String?
+  tel2             String?
+  confidentialite  String?
+  taxId            String? // n° compte contribuable (legacy / admin settings)
+  taxRegime        String?
   /// Company-specific work-accident rate (fraction); null = legal default.
   workAccidentRate Decimal? @db.Decimal(8, 6)
+  /// Company logo (PNG / JPEG / WebP), served by `/api/organization/logo`.
+  logoMimeType     String?
+  logoBytes        Bytes?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
@@ -253,12 +284,14 @@ model Establishment {
   id             String       @id @default(cuid())
   organizationId String
   name           String
+  code           String?
   address        String?
   cnpsNumber     String?
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   employees      Employee[]
 
   @@unique([organizationId, name])
+  @@unique([organizationId, code])
 }
 
 model Department {
@@ -270,17 +303,20 @@ model Department {
   employees      Employee[]
 
   @@unique([organizationId, name])
+  @@unique([organizationId, code])
 }
 
 model Position {
   id             String       @id @default(cuid())
   organizationId String
   title          String
+  code           String?
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   employees      Employee[]
   contracts      Contract[]
 
   @@unique([organizationId, title])
+  @@unique([organizationId, code])
 }
 
 /// Convention collective: category / step grid.
@@ -313,11 +349,16 @@ model Employee {
   birthPlace      String?
   nationality     String?
   maritalStatus   MaritalStatus  @default(SINGLE)
+  /// Declared number of children (used with marital status for ITS parts).
+  childrenCount   Int            @default(0)
   /// Number of tax parts (quotient familial): 1, 1.5, 2, ... 5.
   taxParts        Decimal        @default(1) @db.Decimal(3, 1)
   email           String?
   phone           String?
   address         String?
+  /// Personne à prévenir (fiche SGE-style).
+  emergencyContactName  String?
+  emergencyContactPhone String?
   cnpsNumber      String?
   hireDate        DateTime       @db.Date
   /// Overrides hireDate for the seniority bonus (reprise d'ancienneté).

@@ -1,4 +1,5 @@
 import { UserButton } from "@clerk/nextjs";
+import { pathsFor } from "@/lib/auth/app-paths";
 import { requireSession } from "@/lib/auth/session";
 import { ROLE_LABELS } from "@/lib/auth/permissions";
 import { homePathFor } from "@/lib/auth/routes";
@@ -8,13 +9,16 @@ import { Nav, type NavItem } from "./nav";
 function navItemsFor(session: Awaited<ReturnType<typeof requireSession>>): NavItem[] {
   const has = (p: Parameters<typeof session.permissions.has>[0]) => session.permissions.has(p);
   const home = homePathFor(session.role);
+  const paths = pathsFor(session.role);
   const items: NavItem[] = [];
 
-  if (session.role === "ADMIN") items.push({ href: "/admin", label: "Administration", icon: "admin" });
-  if (session.role === "PAYROLL_MANAGER") items.push({ href: "/gestionnaire", label: "Espace gestionnaire", icon: "gestionnaire" });
-  if (session.role === "HR_MANAGER") items.push({ href: "/responsablerh", label: "Espace RH", icon: "hr" });
-  if (session.role === "MANAGER") items.push({ href: "/manager", label: "Espace manager", icon: "manager" });
-  if (session.role === "EMPLOYEE") items.push({ href: "/employee", label: "Mes bulletins", icon: "me" });
+  if (session.role === "ADMIN") items.push({ href: "/admin", label: "Administration", icon: "admin", exact: true });
+  if (session.role === "PAYROLL_MANAGER") {
+    items.push({ href: "/gestionnaire", label: "Espace gestionnaire", icon: "gestionnaire", exact: true });
+  }
+  if (session.role === "HR_MANAGER") items.push({ href: "/responsablerh", label: "Espace RH", icon: "hr", exact: true });
+  if (session.role === "MANAGER") items.push({ href: "/manager", label: "Espace manager", icon: "manager", exact: true });
+  if (session.role === "EMPLOYEE") items.push({ href: "/employee", label: "Mes bulletins", icon: "me", exact: true });
 
   // Avoid duplicating the role home as "Tableau de bord".
   if (home !== "/admin" && home !== "/gestionnaire" && home !== "/responsablerh" && home !== "/manager" && home !== "/employee") {
@@ -22,13 +26,20 @@ function navItemsFor(session: Awaited<ReturnType<typeof requireSession>>): NavIt
   }
 
   if (has("employee:read") || has("employee:read:team")) {
-    items.push({ href: "/employees", label: session.role === "MANAGER" ? "Mon équipe" : "Salariés", icon: "employees" });
+    items.push({
+      href: paths.employees,
+      label: session.role === "MANAGER" ? "Mon équipe" : "Salariés",
+      icon: "employees",
+    });
   }
-  if (has("payroll:read")) items.push({ href: "/payroll", label: "Cycle de paie", icon: "payroll" });
-  if (has("settings:read")) items.push({ href: "/settings", label: "Paramètres", icon: "settings" });
-  if (has("audit:read")) items.push({ href: "/audit", label: "Journal d'audit", icon: "audit" });
+  if (has("payroll:read")) items.push({ href: paths.payroll, label: "Cycle de paie", icon: "payroll" });
+  if (session.role === "PAYROLL_MANAGER") {
+    items.push({ href: paths.payslips, label: "Bulletin de salaire", icon: "payslips" });
+  }
+  if (has("settings:read")) items.push({ href: paths.settings, label: "Paramètres", icon: "settings" });
+  if (has("audit:read")) items.push({ href: paths.audit, label: "Journal d'audit", icon: "audit" });
   if (session.employeeId && session.role !== "EMPLOYEE") {
-    items.push({ href: "/employee", label: "Mes bulletins", icon: "me" });
+    items.push({ href: paths.me, label: "Mes bulletins", icon: "me" });
   }
   return items;
 }
