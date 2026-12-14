@@ -3,6 +3,7 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 import { auth, currentUser } from "@clerk/nextjs/server";
 import type { MembershipStatus, Role } from "@/generated/prisma/client";
+import { readActiveOrgCookie } from "@/lib/auth/active-org";
 import { db } from "@/lib/db";
 import { ForbiddenError, UnauthenticatedError } from "@/lib/errors";
 import {
@@ -58,12 +59,17 @@ const resolve = cache(async (): Promise<AccessState> => {
 
   const memberships = await db.membership.findMany({
     where: { clerkUserId: userId },
-    include: { organization: { select: { id: true, name: true } } },
+    include: { organization: { select: { id: true, name: true, legalName: true, sigle: true } } },
     orderBy: { createdAt: "asc" },
   });
 
-  const active = memberships.find((m) => m.status === "ACTIVE");
+  const actives = memberships.filter((m) => m.status === "ACTIVE");
+  const preferredOrgId = await readActiveOrgCookie();
+  const active =
+    (preferredOrgId ? actives.find((m) => m.organizationId === preferredOrgId) : undefined) ??
+    actives[0];
   if (active) {
+    const orgLabel = active.organization.legalName || active.organization.sigle || active.organization.name;
     return {
       status: "ok",
       session: {
@@ -71,7 +77,7 @@ const resolve = cache(async (): Promise<AccessState> => {
         displayName: active.displayName ?? "Utilisateur",
         email: active.email,
         organizationId: active.organization.id,
-        organizationName: active.organization.name,
+        organizationName: orgLabel,
         role: active.role,
         employeeId: active.employeeId,
         permissions: permissionsFor(active.role),
@@ -159,4 +165,26 @@ export async function requireAnyPermission(permissions: Permission[]): Promise<A
 export async function getOptionalSession(): Promise<AppSession | null> {
   const result = await resolve();
   return result.status === "ok" ? result.session : null;
+}
+
+export type UserOrganization = {
+  id: string;
+  name: string;
+  role: Role;
+};
+
+/** Active companies the signed-in user can switch into. */
+export async function listUserOrganizations(): Promise<UserOrganization[]> {
+  const { userId } = await auth();
+  if (!userId) return [];
+  const rows = await db.membership.findMany({
+    where: { clerkUserId: userId, status: "ACTIVE" },
+    include: { organization: { select: { id: true, name: true, legalName: true, sigle: true } } },
+    orderBy: { createdAt: "asc" },
+  });
+  return rows.map((m) => ({
+    id: m.organization.id,
+    name: m.organization.legalName || m.organization.sigle || m.organization.name,
+    role: m.role,
+  }));
 }

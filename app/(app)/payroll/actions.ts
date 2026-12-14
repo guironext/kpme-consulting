@@ -10,7 +10,7 @@ import { requirePermission } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { UserError } from "@/lib/errors";
 import { periodLabel } from "@/lib/format";
-import { calculatePeriod } from "@/lib/payroll/service";
+import { calculateEmployeePayslip, calculatePeriod } from "@/lib/payroll/service";
 import { formObject } from "@/lib/validation/common";
 
 async function loadPeriod(organizationId: string, periodId: string) {
@@ -170,6 +170,36 @@ export async function calculateAction(periodId: string, _prev: ActionState, _fd:
       summary.errors ? ` — ${summary.errors} contrôle(s) bloquant(s) à corriger` : ""
     }.`;
   });
+}
+
+/** Create or replace one employee's bulletin on a period (gestionnaire bulletins page). */
+export async function createEmployeeBulletin(
+  periodId: string,
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  let payslipId: string | null = null;
+  let role: Awaited<ReturnType<typeof requirePermission>>["role"] | null = null;
+  const result = await runAction(async () => {
+    const session = await requirePermission("payroll:calculate");
+    role = session.role;
+    const employeeId = String(formData.get("employeeId") ?? "").trim();
+    if (!employeeId) throw new UserError("Choisissez un salarié.");
+    const belongs = await db.employee.count({
+      where: { id: employeeId, organizationId: session.organizationId },
+    });
+    if (!belongs) throw new UserError("Ce salarié n'appartient pas à la société active.");
+    const created = await calculateEmployeePayslip(session, periodId, employeeId);
+    payslipId = created.payslipId;
+    return { message: "Bulletin créé." };
+  });
+  if (result?.ok && payslipId && role) {
+    refresh(periodId);
+    revalidatePath(`/gestionnaire/bulletins/${periodId}`);
+    revalidatePath(`/bulletins/${periodId}`);
+    redirect(`${pathsFor(role).payroll}/${periodId}/payslips/${payslipId}`);
+  }
+  return result;
 }
 
 export async function validatePeriodAction(periodId: string, _prev: ActionState, _fd: FormData): Promise<ActionState> {

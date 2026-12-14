@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { GestionnaireCompanyBar } from "@/components/org/gestionnaire-company-bar";
 import { ActionForm } from "@/components/ui/action-form";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -43,7 +44,8 @@ export default async function PayrollPage() {
     <>
       <PageHeader
         title="Cycle de paie"
-        description="Ouverture → saisie → calcul → contrôle → validation → clôture."
+        description={`Ouverture → saisie → calcul → contrôle → validation → clôture · ${session.organizationName}`}
+        actions={<GestionnaireCompanyBar session={session} />}
       />
 
       {canOpen ? (

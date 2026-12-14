@@ -363,3 +363,271 @@ export async function calculatePeriod(
     durationMs: Date.now() - startedAt,
   };
 }
+
+/**
+ * Creates or replaces the sequence-0 bulletin for one employee on a period,
+ * without wiping the other employees' payslips.
+ */
+export async function calculateEmployeePayslip(
+  session: SessionLike,
+  periodId: string,
+  employeeId: string,
+): Promise<{ payslipId: string }> {
+  const orgId = session.organizationId;
+  const period = await db.payrollPeriod.findFirst({ where: { id: periodId, organizationId: orgId } });
+  if (!period) throw new UserError("Période introuvable.");
+  if (period.status === "CLOSED" || period.status === "VALIDATED") {
+    throw new UserError("La période est validée ou clôturée : création de bulletin impossible.");
+  }
+
+  const { start, end } = periodBounds(period.year, period.month);
+  const startDate = new Date(`${start}T00:00:00.000Z`);
+  const endDate = new Date(`${end}T00:00:00.000Z`);
+
+  const owned = await db.employee.findFirst({
+    where: { id: employeeId, organizationId: orgId },
+    select: { id: true },
+  });
+  if (!owned) {
+    throw new UserError("Ce salarié n'appartient pas à la société active.");
+  }
+
+  const [rules, organization, itemRows, contract, recurring, variables, previous] = await Promise.all([
+    loadRules(orgId, end),
+    db.organization.findUniqueOrThrow({ where: { id: orgId } }),
+    db.payrollItem.findMany({ where: { organizationId: orgId, active: true } }),
+    db.contract.findFirst({
+      where: {
+        organizationId: orgId,
+        employeeId,
+        startDate: { lte: endDate },
+        OR: [{ endDate: null }, { endDate: { gte: startDate } }],
+        employee: {
+          organizationId: orgId,
+          hireDate: { lte: endDate },
+          OR: [{ exitDate: null }, { exitDate: { gte: startDate } }],
+        },
+      },
+      include: {
+        employee: { include: { dependents: true, department: true, position: true, establishment: true } },
+        amendments: { where: { effectiveDate: { lte: endDate } }, orderBy: { effectiveDate: "desc" } },
+        position: true,
+        category: true,
+      },
+      orderBy: { startDate: "desc" },
+    }),
+    db.recurringElement.findMany({
+      where: {
+        organizationId: orgId,
+        employeeId,
+        startDate: { lte: endDate },
+        OR: [{ endDate: null }, { endDate: { gte: startDate } }],
+      },
+    }),
+    db.payrollVariable.findMany({ where: { organizationId: orgId, periodId, employeeId } }),
+    db.payslip.findFirst({
+      where: {
+        organizationId: orgId,
+        employeeId,
+        sequence: 0,
+        period: {
+          year: period.month === 1 ? period.year - 1 : period.year,
+          month: period.month === 1 ? 12 : period.month - 1,
+        },
+      },
+      select: { netPay: true },
+    }),
+  ]);
+
+  if (!contract) {
+    throw new UserError("Aucun contrat actif pour ce salarié sur la période.");
+  }
+
+  const items: PayrollItemDef[] = itemRows.map((i) => ({
+    code: i.code,
+    label: i.label,
+    kind: i.kind,
+    calc: i.calc,
+    taxable: i.taxable,
+    cnpsSubject: i.cnpsSubject,
+    exemptCeiling: i.exemptCeiling?.toString() ?? null,
+    inKind: i.inKind,
+    defaultRate: i.defaultRate?.toString() ?? null,
+    overtimeCoefficient: i.overtimeCoefficient?.toString() ?? null,
+    sortOrder: i.sortOrder,
+  }));
+  const itemById = new Map(itemRows.map((i) => [i.id, i]));
+  const employee = contract.employee;
+  const label = `${employee.lastName} ${employee.firstName} (${employee.matricule})`;
+  const amendment = contract.amendments[0];
+  const baseSalary = (amendment?.baseSalary ?? contract.baseSalary).toString();
+
+  const byItem = new Map<string, PayrollElement>();
+  for (const r of recurring) {
+    const item = itemById.get(r.itemId);
+    if (!item) continue;
+    byItem.set(item.code, {
+      itemCode: item.code,
+      amount: r.amount?.toString() ?? null,
+      quantity: r.quantity?.toString() ?? null,
+      rate: r.rate?.toString() ?? null,
+    });
+  }
+  for (const v of variables) {
+    const item = itemById.get(v.itemId);
+    if (!item) continue;
+    byItem.set(item.code, {
+      itemCode: item.code,
+      amount: v.amount?.toString() ?? null,
+      quantity: v.quantity?.toString() ?? null,
+      rate: v.rate?.toString() ?? null,
+    });
+  }
+  const elements = [...byItem.values()];
+
+  const contractEnd = [contract.endDate, employee.exitDate]
+    .filter((d): d is Date => Boolean(d))
+    .sort((a, b) => a.getTime() - b.getTime())[0];
+  const accidentRate = contract.workAccidentRate ?? organization.workAccidentRate;
+  const context: PayrollContext = {
+    period: { year: period.year, month: period.month },
+    employee: {
+      taxParts: employee.taxParts.toString(),
+      seniorityDate: toIsoDate(employee.seniorityDate ?? employee.hireDate),
+      cmuBeneficiaries: employee.dependents.filter((d) => d.cmuCovered).length,
+    },
+    contract: {
+      baseSalary,
+      startDate: toIsoDate(contract.startDate),
+      endDate: contractEnd ? toIsoDate(contractEnd) : null,
+      monthlyHours: contract.monthlyHours?.toString() ?? null,
+      workAccidentRate: accidentRate?.toString() ?? null,
+    },
+    items,
+    elements,
+  };
+
+  let result;
+  try {
+    result = calculate(context, rules);
+  } catch (error) {
+    throw new UserError(
+      `${label} : ${error instanceof Error ? error.message : "erreur de calcul"}`,
+    );
+  }
+
+  const payslipId = randomUUID();
+  const usedCodes = new Set(elements.map((e) => e.itemCode));
+  const alerts = checkPayslip({
+    employeeId: employee.id,
+    label,
+    netPay: result.totals.netPay.toNumber(),
+    gross: result.totals.gross.toNumber(),
+    previousNetPay: previous ? Number(previous.netPay) : null,
+  });
+
+  await db.$transaction(async (tx) => {
+    await tx.payslip.deleteMany({
+      where: { periodId, organizationId: orgId, employeeId, sequence: 0 },
+    });
+    await tx.payrollAlert.deleteMany({
+      where: { periodId, organizationId: orgId, employeeId },
+    });
+    await tx.payslip.create({
+      data: {
+        id: payslipId,
+        organizationId: orgId,
+        periodId,
+        employeeId: employee.id,
+        contractId: contract.id,
+        type: "NORMAL",
+        sequence: 0,
+        number: `${period.year}${String(period.month).padStart(2, "0")}-${employee.matricule}`,
+        employeeSnapshot: {
+          matricule: employee.matricule,
+          firstName: employee.firstName,
+          lastName: employee.lastName,
+          cnpsNumber: employee.cnpsNumber,
+          hireDate: toIsoDate(employee.hireDate),
+          position: contract.position?.title ?? employee.position?.title ?? null,
+          category: contract.category ? `${contract.category.code}${contract.category.step}` : null,
+          department: employee.department?.name ?? null,
+          establishment: employee.establishment?.name ?? null,
+          contractType: contract.type,
+          taxParts: employee.taxParts.toString(),
+          bankName: employee.bankName,
+          ibanLast4: employee.ibanLast4,
+          email: employee.email,
+          phone: employee.phone,
+          address: employee.address,
+        },
+        calcInput: JSON.parse(
+          JSON.stringify({ ...context, items: items.filter((i) => usedCodes.has(i.code)) }),
+        ),
+        rulesAsOf: new Date(`${end}T00:00:00.000Z`),
+        gross: result.totals.gross.toString(),
+        cnpsBase: result.totals.cnpsBase.toString(),
+        taxableGross: result.totals.taxableGross.toString(),
+        itsBase: result.totals.itsBase.toString(),
+        employeeContributions: result.totals.employeeContributions.toString(),
+        its: result.totals.its.toString(),
+        deductions: result.totals.deductions.toString(),
+        netTaxable: result.totals.netTaxable.toString(),
+        netPay: result.totals.netPay.toString(),
+        employerContributions: result.totals.employerContributions.toString(),
+        employerTaxes: result.totals.employerTaxes.toString(),
+        employerCost: result.totals.employerCost.toString(),
+        warnings: result.warnings.map((w) => ({ code: w.code, message: w.message })),
+      },
+    });
+    if (result.lines.length) {
+      await tx.payslipLine.createMany({
+        data: result.lines.map((line) => ({
+          organizationId: orgId,
+          payslipId,
+          code: line.code,
+          label: line.label,
+          section: line.section,
+          base: line.base?.toString() ?? null,
+          rate: line.rate?.toString() ?? null,
+          amount: line.amount.toString(),
+          note: line.note ?? null,
+          sortOrder: line.sortOrder,
+        })),
+      });
+    }
+    if (alerts.length) {
+      await tx.payrollAlert.createMany({
+        data: alerts.map((a) => ({
+          organizationId: orgId,
+          periodId,
+          employeeId: a.employeeId,
+          code: a.code,
+          severity: a.severity,
+          message: a.message,
+        })),
+      });
+    }
+    await tx.payrollPeriod.update({
+      where: { id: periodId },
+      data: {
+        status: period.status === "OPEN" ? "CALCULATED" : period.status,
+        calculatedAt: new Date(),
+        validatedAt: null,
+        validatedBy: null,
+      },
+    });
+    await audit(
+      session,
+      {
+        action: "payslip.calculate",
+        entity: "Payslip",
+        entityId: payslipId,
+        summary: `Bulletin ${periodLabel(period.year, period.month)} pour ${label}.`,
+      },
+      tx,
+    );
+  });
+
+  return { payslipId };
+}

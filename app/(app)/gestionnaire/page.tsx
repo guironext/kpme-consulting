@@ -14,6 +14,8 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { CompanyDataButton } from "@/components/gestionnaire/company-data-modal";
+import { CreateCompanyHeroButton } from "@/components/org/create-company-button";
+import { GestionnaireCompanyBar } from "@/components/org/gestionnaire-company-bar";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { requireRoleHome } from "@/lib/auth/role-home";
@@ -104,165 +106,116 @@ async function GestionnaireContent() {
     org.sirenNgi ? `SIREN/NGI ${org.sirenNgi}` : null,
   ].filter(Boolean);
 
+  const payrollHref = openPeriod ? `/gestionnaire/paie/${openPeriod.id}` : "/gestionnaire/paie";
+
   return (
-    <div className="theme-light -mx-4 -my-6 min-h-[calc(100vh-3.5rem)] bg-white md:-mx-8 md:-my-8">
-      <div className="relative overflow-hidden border-b border-[#e8ecea] bg-white">
+    <div className="theme-light -mx-4 -my-6 min-h-[calc(100vh-3.5rem)] bg-[#f4f7f5] md:-mx-8 md:-my-8">
+      {/* Hero — company as the brand signal */}
+      <header className="relative overflow-hidden border-b border-[#dce5e0] bg-[#043024] text-white">
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,_#fff1e6_0%,_transparent_55%),radial-gradient(ellipse_at_bottom_left,_#e3f2ec_0%,_transparent_50%)]"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_20%_0%,_rgba(242,140,40,0.28)_0%,_transparent_45%),radial-gradient(ellipse_at_90%_20%,_rgba(94,211,166,0.22)_0%,_transparent_40%),linear-gradient(160deg,#0b6b4f_0%,#043024_55%,#021a14_100%)]"
         />
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-linear-to-r from-[#c2410c] via-[#0b6b4f] to-[#c2410c]"
+          className="pointer-events-none absolute inset-0 opacity-[0.07] [background-image:radial-gradient(circle_at_1px_1px,white_1px,transparent_0)] [background-size:24px_24px]"
         />
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-linear-to-r from-[#f28c28] via-white to-[#5ed3a6]" />
 
-        <div className="relative mx-auto max-w-6xl px-4 pt-8 pb-8 md:px-8 md:pt-10 md:pb-10">
-          <p className="animate-fade-up text-[11px] font-semibold tracking-[0.16em] text-[#c2410c] uppercase">
-            Espace gestionnaire
-          </p>
-          <div className="mt-3 flex flex-wrap items-end justify-between gap-5">
-            <div className="animate-fade-up max-w-xl [animation-delay:40ms]">
-              <h1 className="text-3xl font-bold tracking-tight text-[#14201b] text-balance sm:text-4xl">
-                Bonjour {firstName}
+        <div className="relative mx-auto max-w-6xl px-4 pt-9 pb-10 md:px-8 md:pt-12 md:pb-12">
+          <div className="flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
+            <div className="min-w-0 max-w-2xl">
+              <div className="animate-fade-up flex items-center gap-3">
+                <div className="grid size-14 place-items-center overflow-hidden rounded-2xl bg-white shadow-lg shadow-black/25 ring-1 ring-white/30 sm:size-16">
+                  {company.hasLogo ? (
+                    // eslint-disable-next-line @next/next/no-img-element -- session-scoped API logo
+                    <img
+                      src={`/api/organization/logo?v=${encodeURIComponent(company.logoVersion)}`}
+                      alt=""
+                      className="size-full object-contain p-1.5"
+                    />
+                  ) : (
+                    <Building2 className="size-6 text-[#0b6b4f]" aria-hidden />
+                  )}
+                </div>
+                <span className="rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold tracking-[0.14em] text-[#ffb86b] uppercase ring-1 ring-white/15">
+                  Espace gestionnaire
+                </span>
+              </div>
+
+              <h1 className="animate-fade-up mt-5 text-3xl font-bold tracking-tight text-balance sm:text-4xl md:text-[2.75rem] md:leading-[1.1] [animation-delay:50ms]">
+                {displayCompany}
               </h1>
-              <p className="mt-2 text-sm text-[#5b6b64] sm:text-base">
-                Pilotez la paie de <span className="font-medium text-[#14201b]">{displayCompany}</span>
-                {" — "}variables, calcul, validation et fiche société.
+              {org.sigle && org.legalName ? (
+                <p className="animate-fade-up mt-1.5 text-base font-medium text-white/60 [animation-delay:70ms]">
+                  {org.sigle}
+                </p>
+              ) : null}
+              <p className="animate-fade-up mt-3 max-w-lg text-sm text-white/70 sm:text-base [animation-delay:90ms]">
+                Bonjour {firstName} — pilotez variables, calcul et validation pour ce mois.
               </p>
-            </div>
-            <Link
-              href={openPeriod ? `/payroll/${openPeriod.id}` : "/payroll"}
-              className={cn(
-                buttonVariants({ size: "lg" }),
-                "animate-fade-up shadow-sm shadow-[#0b6b4f]/20 transition-transform [animation-delay:80ms] hover:-translate-y-0.5",
-              )}
-            >
-              <Wallet className="size-4" aria-hidden />
-              {openPeriod ? "Continuer la paie" : "Ouvrir le cycle"}
-              <ArrowRight className="size-4" aria-hidden />
-            </Link>
-          </div>
-        </div>
-      </div>
 
-      <div className="mx-auto max-w-6xl space-y-10 px-4 py-8 md:px-8 md:py-10">
-        <section
-          aria-label="Fiche société"
-          className="overflow-hidden rounded-2xl border border-[#e8ecea] bg-white shadow-[0_18px_40px_-28px_rgba(20,32,27,0.35)]"
-        >
-          <div className="grid gap-0 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
-            <div className="relative overflow-hidden bg-linear-to-br from-[#0b6b4f] via-[#0a5c44] to-[#043024] px-5 py-6 text-white sm:px-7 sm:py-7">
-              <div aria-hidden className="pointer-events-none absolute -top-16 -right-10 size-48 rounded-full bg-[#f28c28]/25 blur-3xl" />
-              <div aria-hidden className="pointer-events-none absolute -bottom-20 -left-10 size-52 rounded-full bg-white/10 blur-3xl" />
-              <div className="relative">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="grid size-11 place-items-center overflow-hidden rounded-xl bg-white/15 ring-1 ring-white/20">
-                    {company.hasLogo ? (
-                      // eslint-disable-next-line @next/next/no-img-element -- session-scoped API logo
-                      <img
-                        src={`/api/organization/logo?v=${encodeURIComponent(company.logoVersion)}`}
-                        alt=""
-                        className="size-full object-contain p-1"
-                      />
-                    ) : (
-                      <Building2 className="size-5" aria-hidden />
-                    )}
-                  </div>
-                  <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-medium text-white/90 ring-1 ring-white/20">
-                    Fiche {profile.percent}%
-                  </span>
+              {identityBits.length ? (
+                <ul className="animate-fade-up mt-5 flex flex-wrap gap-2 [animation-delay:110ms]">
+                  {identityBits.slice(0, 4).map((bit) => (
+                    <li
+                      key={String(bit)}
+                      className="rounded-full bg-white/10 px-3 py-1 text-xs text-white/85 ring-1 ring-white/10"
+                    >
+                      {bit}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+
+            <div className="animate-fade-up flex w-full flex-col gap-3 sm:w-auto sm:min-w-[280px] [animation-delay:120ms]">
+              <GestionnaireCompanyBar session={session} tone="dark" />
+              <Link
+                href={payrollHref}
+                className={cn(
+                  buttonVariants({ size: "lg" }),
+                  "h-12 justify-center bg-white text-[#0b6b4f] shadow-lg shadow-black/20 hover:bg-[#fff7f0] hover:text-[#08523d]",
+                )}
+              >
+                <Wallet className="size-4" aria-hidden />
+                {openPeriod ? "Continuer la paie" : "Ouvrir le cycle"}
+                <ArrowRight className="size-4" aria-hidden />
+              </Link>
+              <CreateCompanyHeroButton />
+              <div className="rounded-xl bg-white/10 px-4 py-3 ring-1 ring-white/15 backdrop-blur-sm">
+                <div className="flex items-center justify-between gap-3 text-xs text-white/70">
+                  <span>Fiche société</span>
+                  <span className="font-semibold text-[#ffb86b]">{profile.percent}%</span>
                 </div>
-                <h2 className="mt-5 text-2xl font-bold tracking-tight text-balance">
-                  {displayCompany}
-                  {org.sigle && org.legalName ? (
-                    <span className="mt-1 block text-base font-medium text-white/70">{org.sigle}</span>
-                  ) : null}
-                </h2>
-                <p className="mt-2 text-sm text-white/75">
-                  {org.activite || "Complétez l'activité et les codes légaux pour les bulletins."}
-                </p>
-                {identityBits.length ? (
-                  <ul className="mt-4 flex flex-wrap gap-2">
-                    {identityBits.map((bit) => (
-                      <li key={String(bit)} className="rounded-full bg-white/10 px-3 py-1 text-xs text-white/85 ring-1 ring-white/15">
-                        {bit}
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-                <div className="mt-6 h-1.5 overflow-hidden rounded-full bg-white/15">
-                  <div className="h-full rounded-full bg-[#ffb86b] transition-all" style={{ width: `${profile.percent}%` }} />
+                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/15">
+                  <div
+                    className="h-full rounded-full bg-linear-to-r from-[#f28c28] to-[#ffb86b] transition-all duration-700"
+                    style={{ width: `${profile.percent}%` }}
+                  />
                 </div>
-                <p className="mt-2 text-xs text-white/65">
-                  {profile.filled} / {profile.total} champs renseignés
-                </p>
               </div>
             </div>
-
-            <div className="flex flex-col justify-between gap-5 bg-[#fafbfa] px-5 py-6 sm:px-7 sm:py-7">
-              <dl className="grid gap-5 sm:grid-cols-2">
-                <div className="sm:col-span-1">
-                  <dt className="text-[11px] font-semibold tracking-[0.12em] text-[#5b6b64] uppercase">Contact</dt>
-                  <dd className="mt-1.5 space-y-0.5 text-sm text-[#14201b]">
-                    <p>{org.email || "E-mail —"}</p>
-                    <p className="text-[#5b6b64]">
-                      {org.phone ? `Tél. 1 : ${org.phone}` : "Tél. 1 —"}
-                    </p>
-                    {org.tel2 ? <p className="text-[#5b6b64]">Tél. 2 : {org.tel2}</p> : null}
-                  </dd>
-                </div>
-                <div className="sm:col-span-1">
-                  <dt className="text-[11px] font-semibold tracking-[0.12em] text-[#5b6b64] uppercase">Adresse</dt>
-                  <dd className="mt-1.5 flex gap-2 text-sm text-[#14201b]">
-                    <MapPin className="mt-0.5 size-3.5 shrink-0 text-[#c2410c]" aria-hidden />
-                    <span className="min-w-0 space-y-0.5">
-                      {org.address || org.adressePostale || org.city || org.codePostal ? (
-                        <>
-                          {org.address ? <p>{org.address}</p> : null}
-                          {!org.address && org.adressePostale ? <p>{org.adressePostale}</p> : null}
-                          <p className="text-[#5b6b64]">
-                            {[
-                              [org.codePostal, org.city].filter(Boolean).join(" "),
-                              org.pays || "Côte d'Ivoire",
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </p>
-                        </>
-                      ) : (
-                        <p>Non renseignée</p>
-                      )}
-                    </span>
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] font-semibold tracking-[0.12em] text-[#5b6b64] uppercase">Banque</dt>
-                  <dd className="mt-1 text-sm text-[#14201b]">{org.banque || "—"}</dd>
-                  <dd className="text-sm text-[#5b6b64]">{org.agence || "Agence non renseignée"}</dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] font-semibold tracking-[0.12em] text-[#5b6b64] uppercase">Capital / effectif</dt>
-                  <dd className="mt-1 text-sm text-[#14201b]">{org.capital || "Capital —"}</dd>
-                  <dd className="text-sm text-[#5b6b64]">
-                    {org.effectif != null ? `${org.effectif} personne(s)` : "Effectif —"}
-                  </dd>
-                </div>
-              </dl>
-              <CompanyDataButton
-                company={company}
-                triggerLabel={profile.percent < 100 ? "Compléter la fiche" : "Modifier la fiche"}
-                triggerClassName="w-full sm:w-auto"
-              />
-            </div>
           </div>
-        </section>
+        </div>
+      </header>
 
-        <section aria-label="Indicateurs" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mx-auto max-w-6xl space-y-8 px-4 py-8 md:px-8 md:py-10">
+        {/* Metrics — single band, not four competing cards */}
+        <section
+          aria-label="Indicateurs"
+          className="animate-fade-up grid grid-cols-2 overflow-hidden rounded-2xl border border-[#dce5e0] bg-white shadow-[0_20px_50px_-36px_rgba(4,48,36,0.45)] lg:grid-cols-4"
+        >
           {metrics.map((m, i) => (
             <div
               key={m.label}
-              className="animate-fade-up rounded-2xl border border-[#e8ecea] bg-white px-4 py-4 transition-colors hover:border-[#0b6b4f]/35"
-              style={{ animationDelay: `${40 + i * 40}ms` }}
+              className={cn(
+                "relative px-4 py-5 sm:px-5",
+                i % 2 === 1 && "border-l border-[#e8ecea]",
+                i >= 2 && "border-t border-[#e8ecea] lg:border-t-0",
+                i === 2 && "lg:border-l",
+                i === 3 && "lg:border-l",
+              )}
             >
               <p className="text-[11px] font-semibold tracking-[0.12em] text-[#5b6b64] uppercase">{m.label}</p>
               <p className="num mt-2 text-2xl font-semibold tracking-tight text-[#14201b] !text-left">{m.value}</p>
@@ -271,20 +224,29 @@ async function GestionnaireContent() {
           ))}
         </section>
 
-        <section className="grid gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.9fr)]">
-          <div className="overflow-hidden rounded-2xl border border-[#e8ecea] bg-white">
-            <div className="border-b border-[#e8ecea] bg-linear-to-br from-white via-white to-[#fff7f0] px-5 py-5 sm:px-6">
-              <p className="text-[11px] font-semibold tracking-[0.14em] text-[#c2410c] uppercase">Priorité du jour</p>
-              <h2 className="mt-1 text-xl font-bold tracking-tight text-[#14201b]">Période de paie</h2>
-              <p className="mt-1 text-sm text-[#5b6b64]">
-                {openPeriod ? "Poursuivez le cycle en cours jusqu'à la clôture." : "Ouvrez une période pour démarrer le mois."}
-              </p>
+        {/* Primary work: period + company details */}
+        <section className="grid gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+          <div className="animate-fade-up overflow-hidden rounded-2xl border border-[#dce5e0] bg-white shadow-[0_20px_50px_-36px_rgba(4,48,36,0.35)] [animation-delay:60ms]">
+            <div className="relative overflow-hidden border-b border-[#e8ecea] px-5 py-5 sm:px-6">
+              <div
+                aria-hidden
+                className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,_#fff1e6_0%,_transparent_55%),radial-gradient(ellipse_at_bottom_left,_#e3f2ec_0%,_transparent_50%)]"
+              />
+              <div className="relative">
+                <p className="text-[11px] font-semibold tracking-[0.14em] text-[#c2410c] uppercase">Priorité du jour</p>
+                <h2 className="mt-1 text-xl font-bold tracking-tight text-[#14201b]">Période de paie</h2>
+                <p className="mt-1 text-sm text-[#5b6b64]">
+                  {openPeriod
+                    ? "Poursuivez le cycle jusqu'à la clôture."
+                    : "Ouvrez une période pour démarrer le mois."}
+                </p>
+              </div>
             </div>
 
             {openPeriod ? (
               <div className="space-y-5 px-5 py-5 sm:px-6">
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#f7faf8] px-4 py-4 ring-1 ring-[#dde3e0]">
-                  <div>
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-linear-to-br from-[#f7faf8] to-[#eef6f2] px-4 py-4 ring-1 ring-[#d5e4dc]">
+                  <div className="min-w-0">
                     <p className="text-lg font-semibold text-[#14201b]">
                       {periodLabel(openPeriod.year, openPeriod.month)}
                     </p>
@@ -297,7 +259,10 @@ async function GestionnaireContent() {
                   </Badge>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Link href={`/gestionnaire/paie/${openPeriod.id}/variables`} className={buttonVariants({ variant: "outline" })}>
+                  <Link
+                    href={`/gestionnaire/paie/${openPeriod.id}/variables`}
+                    className={buttonVariants({ variant: "outline" })}
+                  >
                     Variables
                   </Link>
                   <Link href={`/gestionnaire/paie/${openPeriod.id}`} className={buttonVariants()}>
@@ -306,7 +271,7 @@ async function GestionnaireContent() {
                 </div>
                 <p className="flex items-start gap-2 text-xs text-[#5b6b64]">
                   <FileSpreadsheet className="mt-0.5 size-3.5 shrink-0 text-[#0b6b4f]" aria-hidden />
-                  Livre de paie et PDF disponibles depuis la fiche de la période.
+                  Livre de paie et PDF depuis la fiche de la période.
                 </p>
               </div>
             ) : (
@@ -327,7 +292,111 @@ async function GestionnaireContent() {
             )}
           </div>
 
-          <div className="overflow-hidden rounded-2xl border border-[#e8ecea] bg-white">
+          <div className="animate-fade-up flex flex-col overflow-hidden rounded-2xl border border-[#dce5e0] bg-white shadow-[0_20px_50px_-36px_rgba(4,48,36,0.35)] [animation-delay:100ms]">
+            <div className="flex items-center justify-between gap-3 border-b border-[#e8ecea] px-5 py-4 sm:px-6">
+              <div>
+                <h2 className="text-base font-semibold text-[#14201b]">Fiche société</h2>
+                <p className="text-xs text-[#5b6b64]">
+                  {profile.filled} / {profile.total} champs · contact & adresse
+                </p>
+              </div>
+              <CompanyDataButton
+                company={company}
+                triggerLabel={profile.percent < 100 ? "Compléter" : "Modifier"}
+                triggerClassName="shrink-0"
+              />
+            </div>
+            <dl className="grid flex-1 grid-cols-1 gap-5 px-5 py-5 sm:grid-cols-2 sm:gap-x-6 sm:px-6">
+              <div className="min-w-0">
+                <dt className="text-[11px] font-semibold tracking-[0.12em] text-[#5b6b64] uppercase">Contact</dt>
+                <dd className="mt-1.5 space-y-0.5 text-sm break-words text-[#14201b]">
+                  <p className="wrap-break-word">{org.email || "E-mail —"}</p>
+                  <p className="text-[#5b6b64]">{org.phone ? `Tél. 1 : ${org.phone}` : "Tél. 1 —"}</p>
+                  {org.tel2 ? <p className="text-[#5b6b64]">Tél. 2 : {org.tel2}</p> : null}
+                </dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-[11px] font-semibold tracking-[0.12em] text-[#5b6b64] uppercase">Adresse</dt>
+                <dd className="mt-1.5 flex gap-2 text-sm text-[#14201b]">
+                  <MapPin className="mt-0.5 size-3.5 shrink-0 text-[#c2410c]" aria-hidden />
+                  <span className="min-w-0 space-y-0.5 break-words">
+                    {org.address || org.adressePostale || org.city || org.codePostal ? (
+                      <>
+                        {org.address ? <p className="wrap-break-word">{org.address}</p> : null}
+                        {!org.address && org.adressePostale ? (
+                          <p className="wrap-break-word">{org.adressePostale}</p>
+                        ) : null}
+                        <p className="text-[#5b6b64]">
+                          {[
+                            [org.codePostal, org.city].filter(Boolean).join(" "),
+                            org.pays || "Côte d'Ivoire",
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </p>
+                      </>
+                    ) : (
+                      <p>Non renseignée</p>
+                    )}
+                  </span>
+                </dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-[11px] font-semibold tracking-[0.12em] text-[#5b6b64] uppercase">Banque</dt>
+                <dd className="mt-1 text-sm break-words text-[#14201b]">{org.banque || "—"}</dd>
+                <dd className="text-sm break-words text-[#5b6b64]">{org.agence || "Agence non renseignée"}</dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-[11px] font-semibold tracking-[0.12em] text-[#5b6b64] uppercase">Capital / effectif</dt>
+                <dd className="mt-1 text-sm break-words text-[#14201b]">{org.capital || "Capital —"}</dd>
+                <dd className="text-sm text-[#5b6b64]">
+                  {org.effectif != null ? `${org.effectif} personne(s)` : "Effectif —"}
+                </dd>
+              </div>
+              {org.activite ? (
+                <div className="min-w-0 sm:col-span-2">
+                  <dt className="text-[11px] font-semibold tracking-[0.12em] text-[#5b6b64] uppercase">Activité</dt>
+                  <dd className="mt-1 text-sm break-words text-[#14201b]">{org.activite}</dd>
+                </div>
+              ) : null}
+            </dl>
+          </div>
+        </section>
+
+        {/* Shortcuts + activity */}
+        <section className="grid gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
+          <div className="animate-fade-up [animation-delay:140ms]">
+            <div className="mb-4">
+              <h2 className="text-base font-semibold text-[#14201b]">Accès rapides</h2>
+              <p className="text-sm text-[#5b6b64]">Les parcours du quotidien.</p>
+            </div>
+            <ul className="grid gap-3 sm:grid-cols-2">
+              {SHORTCUTS.map((s, i) => (
+                <li key={s.href} style={{ animationDelay: `${160 + i * 40}ms` }} className="animate-fade-up">
+                  <Link
+                    href={s.href}
+                    className="group flex h-full items-start gap-3.5 rounded-2xl border border-[#dce5e0] bg-white p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#0b6b4f]/40 hover:shadow-[0_16px_32px_-20px_rgba(11,107,79,0.5)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b6b4f]"
+                  >
+                    <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#e3f2ec] text-[#0b6b4f] transition-colors duration-200 group-hover:bg-[#0b6b4f] group-hover:text-white">
+                      <s.icon className="size-4" aria-hidden />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-[#14201b]">{s.title}</span>
+                        <ArrowRight
+                          className="size-4 shrink-0 text-[#cdd6d2] transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-[#0b6b4f]"
+                          aria-hidden
+                        />
+                      </span>
+                      <span className="mt-0.5 block text-xs leading-relaxed text-[#5b6b64]">{s.text}</span>
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="animate-fade-up overflow-hidden rounded-2xl border border-[#dce5e0] bg-white shadow-[0_20px_50px_-36px_rgba(4,48,36,0.3)] [animation-delay:160ms]">
             <div className="flex items-center justify-between gap-3 border-b border-[#e8ecea] px-5 py-4 sm:px-6">
               <div>
                 <h2 className="text-base font-semibold text-[#14201b]">Activité récente</h2>
@@ -341,13 +410,16 @@ async function GestionnaireContent() {
               </Link>
             </div>
             {recent.length === 0 ? (
-              <p className="px-5 py-10 text-center text-sm text-[#5b6b64] sm:px-6">
+              <p className="px-5 py-12 text-center text-sm text-[#5b6b64] sm:px-6">
                 Aucune activité pour l&apos;instant.
               </p>
             ) : (
               <ul className="divide-y divide-[#eef1ef]">
                 {recent.map((e) => (
-                  <li key={e.id} className="flex items-start gap-3 px-5 py-3.5 transition-colors hover:bg-[#fafbfa] sm:px-6">
+                  <li
+                    key={e.id}
+                    className="flex items-start gap-3 px-5 py-3.5 transition-colors hover:bg-[#f7faf8] sm:px-6"
+                  >
                     <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-[#e3f2ec] text-[#0b6b4f]">
                       <History className="size-3.5" aria-hidden />
                     </span>
@@ -362,37 +434,6 @@ async function GestionnaireContent() {
               </ul>
             )}
           </div>
-        </section>
-
-        <section>
-          <div className="mb-4">
-            <h2 className="text-base font-semibold text-[#14201b]">Accès rapides</h2>
-            <p className="text-sm text-[#5b6b64]">Les parcours les plus utilisés au quotidien.</p>
-          </div>
-          <ul className="grid gap-3 sm:grid-cols-2">
-            {SHORTCUTS.map((s) => (
-              <li key={s.href}>
-                <Link
-                  href={s.href}
-                  className="group flex items-start gap-4 rounded-2xl border border-[#e8ecea] bg-white p-4 transition-all hover:-translate-y-0.5 hover:border-[#0b6b4f]/35 hover:shadow-[0_12px_28px_-18px_rgba(11,107,79,0.45)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b6b4f]"
-                >
-                  <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-[#fff1e6] text-[#c2410c] transition-colors group-hover:bg-[#0b6b4f] group-hover:text-white">
-                    <s.icon className="size-5" aria-hidden />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-semibold text-[#14201b]">{s.title}</span>
-                      <ArrowRight
-                        className="size-4 shrink-0 text-[#cdd6d2] transition-transform group-hover:translate-x-0.5 group-hover:text-[#0b6b4f]"
-                        aria-hidden
-                      />
-                    </span>
-                    <span className="mt-0.5 block text-xs text-[#5b6b64]">{s.text}</span>
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
         </section>
       </div>
     </div>
