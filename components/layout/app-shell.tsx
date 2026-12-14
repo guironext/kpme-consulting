@@ -1,10 +1,18 @@
-import { UserButton } from "@clerk/nextjs";
 import { pathsFor } from "@/lib/auth/app-paths";
 import { requireSession } from "@/lib/auth/session";
 import { ROLE_LABELS } from "@/lib/auth/permissions";
 import { homePathFor } from "@/lib/auth/routes";
 import { LogoutButton } from "./logout-button";
 import { Nav, type NavItem } from "./nav";
+import { UserMenu } from "./user-menu";
+
+/** Static product mark — plain img avoids next/image preload issues inside streamed Suspense chrome. */
+function BrandMark({ className }: { className?: string }) {
+  return (
+    // eslint-disable-next-line @next/next/no-img-element -- local static asset in Suspense-streamed shell
+    <img src="/nova-paie-logo.png" alt="Nova Paie" width={2207} height={1008} className={className} />
+  );
+}
 
 function navItemsFor(session: Awaited<ReturnType<typeof requireSession>>): NavItem[] {
   const has = (p: Parameters<typeof session.permissions.has>[0]) => session.permissions.has(p);
@@ -51,8 +59,8 @@ export async function AppSidebar() {
 
   return (
     <aside className="no-print sticky top-0 hidden h-screen w-60 shrink-0 flex-col gap-6 bg-sidebar p-4 md:flex">
-      <div className="px-2 pt-1 text-lg font-semibold tracking-tight text-white">
-        Nova<span className="text-[#5ed3a6]"> Paie</span>
+      <div className="px-1 pt-1">
+        <BrandMark className="h-9 w-auto rounded-md bg-white px-2 py-1" />
       </div>
       <Nav items={items} />
       <div className="mt-auto flex flex-col gap-3 text-sidebar-foreground">
@@ -60,7 +68,7 @@ export async function AppSidebar() {
           {session.organizationName}
         </p>
         <div className="flex items-center gap-3 px-1">
-          <UserButton />
+          <UserMenu />
           <div className="min-w-0 text-xs">
             <p className="truncate font-medium text-white">{session.displayName}</p>
             <p className="text-sidebar-muted">{ROLE_LABELS[session.role]}</p>
@@ -80,12 +88,10 @@ export async function AppMobileChrome() {
   return (
     <>
       <header className="no-print flex items-center justify-between gap-3 border-b border-border bg-card px-4 py-3 md:hidden">
-        <span className="font-semibold">
-          Nova<span className="text-primary"> Paie</span>
-        </span>
+        <BrandMark className="h-8 w-auto" />
         <div className="flex items-center gap-1.5">
           <span className="max-w-[30vw] truncate text-xs text-muted-foreground">{session.organizationName}</span>
-          <UserButton />
+          <UserMenu />
           <LogoutButton tone="light" />
         </div>
       </header>

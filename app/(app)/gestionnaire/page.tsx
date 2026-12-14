@@ -200,18 +200,38 @@ async function GestionnaireContent() {
             </div>
 
             <div className="flex flex-col justify-between gap-5 bg-[#fafbfa] px-5 py-6 sm:px-7 sm:py-7">
-              <dl className="grid gap-4 sm:grid-cols-2">
-                <div>
+              <dl className="grid gap-5 sm:grid-cols-2">
+                <div className="sm:col-span-1">
                   <dt className="text-[11px] font-semibold tracking-[0.12em] text-[#5b6b64] uppercase">Contact</dt>
-                  <dd className="mt-1 text-sm text-[#14201b]">{org.email || "—"}</dd>
-                  <dd className="text-sm text-[#5b6b64]">{[org.phone, org.tel2].filter(Boolean).join(" · ") || "Tél. non renseigné"}</dd>
+                  <dd className="mt-1.5 space-y-0.5 text-sm text-[#14201b]">
+                    <p>{org.email || "E-mail —"}</p>
+                    <p className="text-[#5b6b64]">
+                      {org.phone ? `Tél. 1 : ${org.phone}` : "Tél. 1 —"}
+                    </p>
+                    {org.tel2 ? <p className="text-[#5b6b64]">Tél. 2 : {org.tel2}</p> : null}
+                  </dd>
                 </div>
-                <div>
+                <div className="sm:col-span-1">
                   <dt className="text-[11px] font-semibold tracking-[0.12em] text-[#5b6b64] uppercase">Adresse</dt>
-                  <dd className="mt-1 flex gap-2 text-sm text-[#14201b]">
+                  <dd className="mt-1.5 flex gap-2 text-sm text-[#14201b]">
                     <MapPin className="mt-0.5 size-3.5 shrink-0 text-[#c2410c]" aria-hidden />
-                    <span>
-                      {[org.city, org.codePostal, org.pays || "Côte d'Ivoire"].filter(Boolean).join(", ") || "Non renseignée"}
+                    <span className="min-w-0 space-y-0.5">
+                      {org.address || org.adressePostale || org.city || org.codePostal ? (
+                        <>
+                          {org.address ? <p>{org.address}</p> : null}
+                          {!org.address && org.adressePostale ? <p>{org.adressePostale}</p> : null}
+                          <p className="text-[#5b6b64]">
+                            {[
+                              [org.codePostal, org.city].filter(Boolean).join(" "),
+                              org.pays || "Côte d'Ivoire",
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </p>
+                        </>
+                      ) : (
+                        <p>Non renseignée</p>
+                      )}
                     </span>
                   </dd>
                 </div>

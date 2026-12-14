@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Building2, ImagePlus, Landmark, MapPinned, Scale } from "lucide-react";
+import { Building2, ImagePlus, Landmark, MapPinned, Phone, Scale } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { updateCompany } from "@/app/(app)/settings/actions";
 import { ActionForm } from "@/components/ui/action-form";
@@ -96,6 +96,7 @@ const TABS = [
   { id: "immat", label: "Immatriculation", icon: Scale },
   { id: "banque", label: "Banque", icon: Landmark },
   { id: "adresse", label: "Adresse", icon: MapPinned },
+  { id: "contact", label: "Contact", icon: Phone },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -296,7 +297,10 @@ export function CompanyDataButton({
               <Field label="Pays" name="pays">
                 <Input id="pays" name="pays" defaultValue={company.pays || "Côte d'Ivoire"} className={fieldControl} />
               </Field>
-              <Field label="E-mail" name="email">
+            </Fields>
+
+            <Fields hidden={tab !== "contact"}>
+              <Field label="E-mail" name="email" className="sm:col-span-2">
                 <Input id="email" name="email" type="email" defaultValue={company.email} className={fieldControl} />
               </Field>
               <Field label="Tél. 1" name="phone">

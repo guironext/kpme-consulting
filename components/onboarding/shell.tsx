@@ -110,8 +110,8 @@ export function OnboardingShell({ step, children }: { step: OnboardingStep; chil
           className="pointer-events-none absolute inset-0 opacity-[0.08] [background-image:radial-gradient(circle_at_1px_1px,white_1px,transparent_0)] [background-size:22px_22px]"
         />
 
-        <Link href="/" aria-label="Nova-Paie – accueil" className="relative inline-flex w-fit rounded-xl bg-white px-4 py-2.5 shadow-lg shadow-black/25">
-          <Image src="/nova-paie-logo.png" alt="Nova-Paie, solution RH Côte d'Ivoire" width={2400} height={820} priority sizes="200px" className="h-11 w-auto" />
+        <Link href="/" aria-label="KPME-PAIE – accueil" className="relative inline-flex w-fit rounded-xl bg-white px-4 py-2.5 shadow-lg shadow-black/25">
+          <Image src="/nova-paie-logo.png" alt="KPME-PAIE, solution RH Côte d'Ivoire" width={2207} height={1008} priority sizes="200px" className="h-11 w-auto" />
         </Link>
 
         <div className="relative mt-14 max-w-md">
@@ -123,7 +123,7 @@ export function OnboardingShell({ step, children }: { step: OnboardingStep; chil
           <h1 className="text-3xl font-bold tracking-tight text-balance xl:text-4xl xl:leading-[1.1]">
             Votre paie, <span className="text-[#ffb86b]">en toute sérénité</span>.
           </h1>
-          <p className="mt-4 text-base text-white/75">Trois étapes pour rejoindre votre compagnie sur Nova-Paie.</p>
+          <p className="mt-4 text-base text-white/75">Trois étapes pour rejoindre votre compagnie sur KPME-PAIE.</p>
           <div className="mt-10">
             <ProgressSteps current={step} tone="dark" />
           </div>
@@ -154,8 +154,8 @@ export function OnboardingShell({ step, children }: { step: OnboardingStep; chil
       <div className="relative flex min-w-0 flex-col">
         <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-64 bg-linear-to-b from-brand-orange-soft/50 to-transparent" />
         <header className="relative flex items-center justify-between gap-4 px-5 py-4 sm:px-10">
-          <Link href="/" aria-label="Nova-Paie – accueil" className="lg:invisible">
-            <Image src="/nova-paie-logo.png" alt="Nova-Paie" width={2400} height={820} sizes="140px" className="h-9 w-auto" />
+          <Link href="/" aria-label="KPME-PAIE – accueil" className="lg:invisible">
+            <Image src="/nova-paie-logo.png" alt="KPME-PAIE" width={2207} height={1008} sizes="140px" className="h-9 w-auto" />
           </Link>
           <SignOutButton redirectUrl="/">
             <button type="button" className={buttonVariants({ variant: "ghost", size: "sm" })}>

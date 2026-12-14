@@ -10,12 +10,12 @@ export function SiteHeader() {
   return (
     <header className="sticky top-0 z-40 border-b border-border bg-background/85 backdrop-blur supports-[backdrop-filter]:bg-background/70">
       <div className="mx-auto flex h-16 max-w-5xl items-center justify-between gap-4 px-6">
-        <Link href="/" aria-label="Nova-Paie – accueil" className="flex shrink-0 items-center rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+        <Link href="/" aria-label="KPME-PAIE – accueil" className="flex shrink-0 items-center rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
           <Image
             src="/nova-paie-logo.png"
-            alt="Nova-Paie, solution RH Côte d'Ivoire"
-            width={2400}
-            height={820}
+            alt="KPME-PAIE, solution RH Côte d'Ivoire"
+            width={2207}
+            height={1008}
             priority
             sizes="160px"
             // The logo uses dark text: keep it readable on the dark theme with a light plate.

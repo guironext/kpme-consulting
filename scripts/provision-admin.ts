@@ -1,7 +1,7 @@
 /**
  * Creates (or repairs) an administrator account.
  *
- *   npm run admin:provision -- guirogerard@gmail.com "Nova-Paie"
+ *   npm run admin:provision -- guirogerard@gmail.com "KPME-PAIE"
  *
  *  1. Finds the Clerk user with this e-mail, or creates it (e-mail already verified, no password:
  *     the person signs in with the e-mail code, or uses "mot de passe oublié" to choose one).
@@ -16,7 +16,7 @@ import { cleanCompanyName, companyKey } from "@/lib/org/name";
 
 async function main() {
   const email = process.argv[2]?.trim().toLowerCase();
-  const company = cleanCompanyName(process.argv[3] ?? "Nova-Paie");
+  const company = cleanCompanyName(process.argv[3] ?? "KPME-PAIE");
   if (!email || !email.includes("@")) throw new Error('Usage: npm run admin:provision -- <email> ["Company"]');
   if (!process.env.CLERK_SECRET_KEY) throw new Error("CLERK_SECRET_KEY is missing from the environment.");
 

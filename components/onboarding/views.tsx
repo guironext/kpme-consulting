@@ -96,7 +96,7 @@ export function OnboardingFormView({
               id="company"
               name="company"
               autoComplete="organization"
-              placeholder="Ex. Nova-Paie"
+              placeholder="Ex. KPME-PAIE"
               required
             />
           </Field>

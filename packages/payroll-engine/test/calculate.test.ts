@@ -112,17 +112,22 @@ describe("calculate – family reduction and CMU dependants", () => {
     expect(result.totals.itsBase.toString()).toBe("848000"); // 1 060 000 × 80 %
     // 26400 + 117600 + 11520 = 155520, minus 22000 for 3 parts
     expect(result.itsFamilyReduction.toString()).toBe("22000");
-    expect(amount(result, "ITS")).toBe("133520");
+    // ITS line = amount before RCF; RCF is a separate credit line; totals.its is net.
+    expect(amount(result, "ITS")).toBe("155520");
+    expect(amount(result, "RCF")).toBe("-22000");
+    expect(result.totals.its.toString()).toBe("133520");
     expect(amount(result, "CMU_S")).toBe("2500");
     expect(result.totals.netPay.toString()).toBe("857200");
   });
 
-  it("never lets the family reduction make the ITS negative", () => {
+  it("omits ITS and RCF when ITS is not greater than RCF", () => {
     const result = calculate(
       context({ baseSalary: 80_000, employee: { taxParts: 5, seniorityDate: "2026-01-01" } }),
       rules,
     );
-    expect(amount(result, "ITS")).toBe("0");
+    expect(result.totals.its.toString()).toBe("0");
+    expect(result.lines.find((l) => l.code === "ITS")).toBeUndefined();
+    expect(result.lines.find((l) => l.code === "RCF")).toBeUndefined();
   });
 });
 

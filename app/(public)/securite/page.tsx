@@ -106,7 +106,7 @@ function Cell({ value }: { value: "yes" | "team" | "no" }) {
 
 const TRANSPARENCY = [
   "L'isolation entre sociétés est assurée par l'application (filtre systématique) ; elle n'utilise pas le cloisonnement par ligne de PostgreSQL.",
-  "Nova-Paie ne revendique aucune certification de sécurité. L'hébergement, les sauvegardes et la gestion des clés relèvent de votre déploiement.",
+  "KPME-PAIE ne revendique aucune certification de sécurité. L'hébergement, les sauvegardes et la gestion des clés relèvent de votre déploiement.",
   "Les taux et barèmes d'initialisation sont indicatifs et doivent être validés par un expert paie ivoirien.",
 ];
 
@@ -117,7 +117,7 @@ export default function SecurityPage() {
         eyebrow="Sécurité et traçabilité"
         title="Des données de paie protégées,"
         accent="des actions toujours traçables."
-        description="Les salaires sont parmi les données les plus sensibles d'une entreprise. Nova-Paie les protège à chaque niveau : identité, serveur et base de données."
+        description="Les salaires sont parmi les données les plus sensibles d'une entreprise. KPME-PAIE les protège à chaque niveau : identité, serveur et base de données."
       >
         <Link href="/sign-up" className={buttonVariants({ size: "lg" })}>
           Créer un compte <ArrowRight className="size-4" aria-hidden />

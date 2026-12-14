@@ -20,12 +20,12 @@ export function SiteFooter() {
     <footer className="border-t border-border bg-card">
       <div className="mx-auto grid max-w-5xl gap-10 px-6 py-10 sm:grid-cols-[1.5fr_1fr_1fr]">
         <div>
-          <Link href="/" aria-label="Nova-Paie – accueil" className="inline-flex rounded-md">
+          <Link href="/" aria-label="KPME-PAIE – accueil" className="inline-flex rounded-md">
             <Image
               src="/nova-paie-logo.png"
-              alt="Nova-Paie, solution RH Côte d'Ivoire"
-              width={2400}
-              height={820}
+              alt="KPME-PAIE, solution RH Côte d'Ivoire"
+              width={2207}
+              height={1008}
               sizes="140px"
               className="h-10 w-auto"
             />
@@ -60,7 +60,7 @@ export function SiteFooter() {
 
       <div className="border-t border-border">
         <div className="mx-auto flex max-w-5xl flex-col gap-2 px-6 py-5 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
-          <p>© {COPYRIGHT_YEAR} Nova-Paie. Tous droits réservés.</p>
+          <p>© {COPYRIGHT_YEAR} KPME-PAIE. Tous droits réservés.</p>
           <p className="max-w-xl sm:text-right">
             Les taux, plafonds et barèmes doivent être validés par un expert paie ivoirien avant tout usage en production.
           </p>

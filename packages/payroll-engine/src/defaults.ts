@@ -81,6 +81,8 @@ export const SYSTEM_LINE_CODES = {
   CNPS_PENSION_EMPLOYEE: "CNPS_RETRAITE_S",
   CMU_EMPLOYEE: "CMU_S",
   ITS: "ITS",
+  /** Réduction d'impôt pour charges de famille (affichée sur le bulletin). */
+  FAMILY_TAX_REDUCTION: "RCF",
   IN_KIND_DEDUCTION: "AVN_RETENUE",
   CNPS_PENSION_EMPLOYER: "CNPS_RETRAITE_P",
   CNPS_FAMILY: "CNPS_PF",

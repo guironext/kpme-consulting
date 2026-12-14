@@ -118,7 +118,7 @@ export default function FeaturesPage() {
         eyebrow="Fonctionnalités"
         title="Tout le cycle de paie,"
         accent="de la saisie au bulletin."
-        description="Nova-Paie couvre le mois de paie de bout en bout : dossier du personnel, calcul, contrôles, bulletins et clôture. Sans tableur, sans ressaisie."
+        description="KPME-PAIE couvre le mois de paie de bout en bout : dossier du personnel, calcul, contrôles, bulletins et clôture. Sans tableur, sans ressaisie."
       >
         <Link href="/sign-up" className={buttonVariants({ size: "lg" })}>
           Créer un compte <ArrowRight className="size-4" aria-hidden />

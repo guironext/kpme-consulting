@@ -59,7 +59,7 @@ export function VariablesGrid({
   const [pending, startTransition] = React.useTransition();
   const [restored, setRestored] = React.useState(false);
   const tableRef = React.useRef<HTMLTableElement>(null);
-  const storageKey = `nova-paie:variables:${periodId}`;
+  const storageKey = `KPME-PAIE:variables:${periodId}`;
 
   // Draft backup: restore unsaved work after a refresh / connection loss.
   React.useEffect(() => {

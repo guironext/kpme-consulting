@@ -5,12 +5,12 @@ import Link from "next/link";
 export function AuthShell({ children }: { children: React.ReactNode }) {
   return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-8 p-6">
-      <Link href="/" aria-label="Nova-Paie – retour à l'accueil" className="rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary">
+      <Link href="/" aria-label="KPME-PAIE – retour à l'accueil" className="rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary">
         <Image
           src="/nova-paie-logo.png"
-          alt="Nova-Paie, solution RH Côte d'Ivoire"
-          width={2400}
-          height={820}
+          alt="KPME-PAIE, solution RH Côte d'Ivoire"
+          width={2207}
+          height={1008}
           priority
           sizes="240px"
           // The logo uses dark text: keep it readable on the dark theme with a light plate.

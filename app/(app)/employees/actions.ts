@@ -503,6 +503,51 @@ export async function addAmendment(
   return result;
 }
 
+export async function deleteEmployee(employeeId: string, _prev: ActionState, _formData: FormData): Promise<ActionState> {
+  const result = await runAction(async () => {
+    const session = await requirePermission("employee:write");
+    const employee = await db.employee.findFirst({
+      where: { id: employeeId, organizationId: session.organizationId },
+      select: { id: true, firstName: true, lastName: true, matricule: true },
+    });
+    if (!employee) throw new UserError("Salarié introuvable.");
+
+    const payslips = await db.payslip.count({
+      where: { employeeId, organizationId: session.organizationId },
+    });
+    if (payslips > 0) {
+      throw new UserError("Ce salarié a déjà des bulletins de paie et ne peut pas être supprimé.");
+    }
+
+    try {
+      await db.$transaction(async (tx) => {
+        await tx.employee.delete({ where: { id: employee.id } });
+        await audit(
+          session,
+          {
+            action: "employee.delete",
+            entity: "Employee",
+            entityId: employee.id,
+            summary: `Suppression de ${employee.lastName} ${employee.firstName} (${employee.matricule}).`,
+            before: { matricule: employee.matricule, lastName: employee.lastName, firstName: employee.firstName },
+          },
+          tx,
+        );
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") {
+        throw new UserError("Ce salarié est encore lié à des données de paie et ne peut pas être supprimé.");
+      }
+      throw error;
+    }
+    return { message: "Salarié supprimé." };
+  });
+  if (result?.ok) {
+    for (const p of employeeCachePaths()) revalidatePath(p);
+  }
+  return result;
+}
+
 // ---------------------------------------------------------------------------
 // Recurring elements
 // ---------------------------------------------------------------------------

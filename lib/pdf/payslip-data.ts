@@ -1,4 +1,6 @@
 import "server-only";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import { periodBounds } from "@/lib/payroll/service";
@@ -9,6 +11,17 @@ type PayslipWithLines = Prisma.PayslipGetPayload<{ include: { lines: true; perio
 function logoDataUrl(mime: string | null | undefined, bytes: Uint8Array | Buffer | null | undefined): string | null {
   if (!mime || !bytes || bytes.length === 0) return null;
   return `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`;
+}
+
+/** Same product logo as the public site / auth screens, used when the company has none. */
+async function defaultProductLogoDataUrl(): Promise<string | null> {
+  try {
+    const file = path.join(process.cwd(), "public", "nova-paie-logo.png");
+    const bytes = await readFile(file);
+    return logoDataUrl("image/png", bytes);
+  } catch {
+    return null;
+  }
 }
 
 export async function loadPayslipsForPdf(where: Prisma.PayslipWhereInput, organizationId: string): Promise<PayslipPdfData[]> {
@@ -70,7 +83,7 @@ export async function loadPayslipsForPdf(where: Prisma.PayslipWhereInput, organi
       .map((b) => [`${b.employeeId}:${b.year}`, b] as const),
   );
 
-  const logo = logoDataUrl(org.logoMimeType, org.logoBytes);
+  const logo = logoDataUrl(org.logoMimeType, org.logoBytes) ?? (await defaultProductLogoDataUrl());
 
   return payslips.map((p) => {
     const live = employeeById.get(p.employeeId);

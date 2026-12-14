@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Upload, Download } from "lucide-react";
+import { Upload, Download, Trash2 } from "lucide-react";
 import { NewEmployeeButton } from "@/components/employees/new-employee-modal";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
@@ -8,6 +8,8 @@ import { Input, Select } from "@/components/ui/form";
 import { EmptyState, PageHeader } from "@/components/ui/page";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
+import { ActionButton } from "@/components/ui/action-button";
+import { deleteEmployee } from "./actions";
 import { employeeSubpath, pathsFor } from "@/lib/auth/app-paths";
 import { requireSession } from "@/lib/auth/session";
 import { redirect } from "next/navigation";
@@ -116,6 +118,7 @@ export default async function EmployeesPage({
                     <Th>Service</Th>
                     <Th>Embauche</Th>
                     <Th>Statut</Th>
+                    {canWrite ? <Th className="w-16 text-right">Action</Th> : null}
                   </tr>
                 </thead>
                 <tbody>
@@ -133,6 +136,20 @@ export default async function EmployeesPage({
                       <Td>
                         <Badge tone={EMPLOYEE_STATUS[e.status].tone}>{EMPLOYEE_STATUS[e.status].label}</Badge>
                       </Td>
+                      {canWrite ? (
+                        <Td className="text-right">
+                          <ActionButton
+                            action={deleteEmployee.bind(null, e.id)}
+                            variant="ghost"
+                            size="icon"
+                            confirm={`Supprimer ${e.lastName} ${e.firstName} ? Cette action est définitive.`}
+                            className="inline-flex justify-end"
+                          >
+                            <Trash2 className="size-4 text-destructive" aria-hidden />
+                            <span className="sr-only">Supprimer {e.lastName} {e.firstName}</span>
+                          </ActionButton>
+                        </Td>
+                      ) : null}
                     </Tr>
                   ))}
                 </tbody>

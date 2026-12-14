@@ -313,17 +313,34 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
   for (const reduction of rules.its.familyReductions) {
     if (reduction.parts.lessThanOrEqualTo(taxParts)) itsFamilyReduction = reduction.amount;
   }
-  const its = max(new D(0), round(itsGross).minus(itsFamilyReduction));
-  lines.push({
-    code: SYSTEM_LINE_CODES.ITS,
-    label: "Impôt sur traitements et salaires (ITS)",
-    section: "TAX",
-    base: itsBase,
-    rate: null,
-    amount: its,
-    note: `${taxParts.toString()} part(s)${itsFamilyReduction.greaterThan(0) ? `, réduction ${itsFamilyReduction.toString()}` : ""}`,
-    sortOrder: 200,
-  });
+  const itsBeforeRcf = round(itsGross);
+  // Bulletin: ITS and RCF appear together only when ITS > RCF; otherwise neither line.
+  const showItsAndRcf = itsBeforeRcf.greaterThan(itsFamilyReduction);
+  const its = showItsAndRcf ? itsBeforeRcf.minus(itsFamilyReduction) : new D(0);
+  if (showItsAndRcf) {
+    lines.push({
+      code: SYSTEM_LINE_CODES.ITS,
+      label: "Impôt sur traitements et salaires (ITS)",
+      section: "TAX",
+      base: itsBase,
+      rate: null,
+      amount: itsBeforeRcf,
+      note: `${taxParts.toString()} part(s)`,
+      sortOrder: 200,
+    });
+    if (itsFamilyReduction.greaterThan(0)) {
+      lines.push({
+        code: SYSTEM_LINE_CODES.FAMILY_TAX_REDUCTION,
+        label: "Réduction pour charges de famille (RCF)",
+        section: "TAX",
+        base: taxParts,
+        rate: null,
+        amount: itsFamilyReduction.negated(),
+        note: `${taxParts.toString()} part(s)`,
+        sortOrder: 201,
+      });
+    }
+  }
 
   // --- Deductions -----------------------------------------------------------
   if (inKindTotal.greaterThan(0)) {
