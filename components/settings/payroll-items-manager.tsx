@@ -6,7 +6,9 @@ import {
   createItem,
   toggleItem,
   updateItem,
+  updateItemCalc,
   updateItemCode,
+  updateItemFormula,
   updateItemLabel,
 } from "@/app/(app)/settings/actions";
 import { ActionForm } from "@/components/ui/action-form";
@@ -18,7 +20,7 @@ import { Input, Select } from "@/components/ui/form";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
 import { formatFcfa } from "@/lib/format";
-import { ITEM_CALC, ITEM_KIND } from "@/lib/labels";
+import { ITEM_CALC, ITEM_TYPE_OPTIONS, itemTypeLabel, itemTypeUi } from "@/lib/labels";
 
 export type EditablePayrollItem = {
   id: string;
@@ -68,11 +70,11 @@ function ItemFields({
       <Field label="Libellé *" name="label" id={id("label")} className="sm:col-span-2">
         <Input id={id("label")} name="label" defaultValue={item?.label} required />
       </Field>
-      <Field label="Type" name="kind" id={id("kind")}>
-        <Select id={id("kind")} name="kind" defaultValue={item?.kind ?? "GAIN"}>
-          {Object.entries(ITEM_KIND).map(([k, l]) => (
-            <option key={k} value={k}>
-              {l}
+      <Field label="Type" name="kind" id={id("kind")} hint="Gain, retenue, ou non soumis (hors ITS / CNPS).">
+        <Select id={id("kind")} name="kind" required defaultValue={item ? itemTypeUi(item) : ""}>
+          {ITEM_TYPE_OPTIONS.map((opt) => (
+            <option key={opt.value || "empty"} value={opt.value}>
+              {opt.label}
             </option>
           ))}
         </Select>
@@ -191,7 +193,7 @@ export function PayrollItemsManager({ items }: { items: EditablePayrollItem[] })
       <Card>
         <CardHeader
           title="Rubriques"
-          description="Modifiez Code et Libellé directement dans le tableau (puis OK), ou ouvrez Modifier pour le reste."
+          description="Modifiez Code, Libellé, Calcul et Formule dans le tableau (puis OK), ou ouvrez Modifier pour le reste."
         />
         <TableWrap>
           <Table>
@@ -200,8 +202,8 @@ export function PayrollItemsManager({ items }: { items: EditablePayrollItem[] })
                 <Th className="min-w-[9rem]">Code</Th>
                 <Th className="min-w-[14rem]">Libellé</Th>
                 <Th>Type</Th>
-                <Th>Calcul</Th>
-                <Th>Formule</Th>
+                <Th className="min-w-[12rem]">Calcul</Th>
+                <Th className="min-w-[12rem]">Formule</Th>
                 <Th>Imposable</Th>
                 <Th>CNPS</Th>
                 <Th className="text-right">Exonéré jusqu&apos;à</Th>
@@ -255,13 +257,48 @@ export function PayrollItemsManager({ items }: { items: EditablePayrollItem[] })
                       </Badge>
                     ) : null}
                   </Td>
-                  <Td>{ITEM_KIND[i.kind]}</Td>
-                  <Td className="text-muted-foreground">{ITEM_CALC[i.calc]}</Td>
-                  <Td
-                    className="max-w-[10rem] truncate font-mono text-xs text-muted-foreground"
-                    title={i.defaultFormula ?? undefined}
-                  >
-                    {i.defaultFormula?.trim() || "—"}
+                  <Td>{itemTypeLabel(i)}</Td>
+                  <Td className="align-middle">
+                    <ActionForm
+                      action={updateItemCalc.bind(null, i.id)}
+                      className="flex min-w-[11rem] items-center gap-1.5"
+                    >
+                      <Select
+                        name="calc"
+                        defaultValue={i.calc}
+                        required
+                        aria-label={`Calcul ${i.code}`}
+                        className="h-8 min-w-[9rem] flex-1 text-xs"
+                      >
+                        {Object.entries(ITEM_CALC).map(([k, l]) => (
+                          <option key={k} value={k}>
+                            {l}
+                          </option>
+                        ))}
+                      </Select>
+                      <Button type="submit" size="sm" variant="secondary" className="h-8 shrink-0 px-2">
+                        OK
+                      </Button>
+                    </ActionForm>
+                  </Td>
+                  <Td className="align-middle">
+                    <ActionForm
+                      action={updateItemFormula.bind(null, i.id)}
+                      className="flex min-w-[11rem] items-center gap-1.5"
+                    >
+                      <Input
+                        name="defaultFormula"
+                        defaultValue={i.defaultFormula ?? ""}
+                        maxLength={200}
+                        aria-label={`Formule ${i.code}`}
+                        placeholder="BASE * RATE / 100"
+                        title="Modifier la formule puis Entrée ou OK"
+                        className="h-8 min-w-[9rem] flex-1 font-mono text-xs"
+                      />
+                      <Button type="submit" size="sm" variant="secondary" className="h-8 shrink-0 px-2">
+                        OK
+                      </Button>
+                    </ActionForm>
                   </Td>
                   <Td>{i.kind === "GAIN" ? (i.taxable ? "Oui" : "Non") : "—"}</Td>
                   <Td>{i.kind === "GAIN" ? (i.cnpsSubject ? "Oui" : "Non") : "—"}</Td>

@@ -289,6 +289,8 @@ export async function deleteStructure(kind: "establishment" | "department" | "po
 // Payroll items (rubriques)
 // ---------------------------------------------------------------------------
 
+const itemCalcEnum = z.enum(["AMOUNT", "OVERTIME", "ABSENCE_DAYS", "RATE_OF_BASE"]);
+
 const itemSchema = z.object({
   code: z
     .string({ message: "Code requis." })
@@ -297,8 +299,9 @@ const itemSchema = z.object({
     .regex(/^[A-Z0-9_]{1,30}$/, "Code : lettres, chiffres ou _ (ex. 1000, SALAIRE_BASE)."),
   label: requiredText("Libellé"),
   description: optionalText(300),
-  kind: z.enum(["GAIN", "DEDUCTION"]),
-  calc: z.enum(["AMOUNT", "OVERTIME", "ABSENCE_DAYS", "RATE_OF_BASE"]),
+  /** GAIN | DEDUCTION | NON_SOUMIS (stored as GAIN with taxable/cnps off). */
+  kind: z.enum(["GAIN", "DEDUCTION", "NON_SOUMIS"], { message: "Type requis." }),
+  calc: itemCalcEnum,
   taxable: z.string().optional(),
   cnpsSubject: z.string().optional(),
   inKind: z.string().optional(),
@@ -318,8 +321,10 @@ const itemSchema = z.object({
 });
 
 function itemData(input: z.infer<typeof itemSchema>) {
-  const isGain = input.kind === "GAIN";
-  if (input.kind === "DEDUCTION" && input.calc !== "AMOUNT") {
+  const nonSoumis = input.kind === "NON_SOUMIS";
+  const kind = input.kind === "DEDUCTION" ? ("DEDUCTION" as const) : ("GAIN" as const);
+  const isGain = kind === "GAIN";
+  if (kind === "DEDUCTION" && input.calc !== "AMOUNT") {
     throw new UserError("Une retenue ne peut être calculée que par montant.");
   }
   if (input.calc === "OVERTIME" && !input.overtimeCoefficientPercent) {
@@ -328,12 +333,12 @@ function itemData(input: z.infer<typeof itemSchema>) {
   return {
     label: input.label,
     description: input.description ?? null,
-    kind: input.kind,
+    kind,
     calc: input.calc,
-    taxable: isGain && input.taxable === "on",
-    cnpsSubject: isGain && input.cnpsSubject === "on",
-    inKind: isGain && input.inKind === "on",
-    exemptCeiling: isGain ? (input.exemptCeiling ?? null) : null,
+    taxable: nonSoumis ? false : isGain && input.taxable === "on",
+    cnpsSubject: nonSoumis ? false : isGain && input.cnpsSubject === "on",
+    inKind: nonSoumis ? false : isGain && input.inKind === "on",
+    exemptCeiling: isGain && !nonSoumis ? (input.exemptCeiling ?? null) : null,
     defaultRate: input.defaultRate ?? null,
     defaultFormula: input.defaultFormula?.trim() ? input.defaultFormula.trim() : null,
     overtimeCoefficient:
@@ -375,7 +380,7 @@ export async function createItem(_prev: ActionState, formData: FormData): Promis
         code: input.code,
         formula: data.defaultFormula,
         label: input.label,
-        section: input.kind === "GAIN" ? "EARNING" : "DEDUCTION",
+        section: data.kind === "GAIN" ? "EARNING" : "DEDUCTION",
       },
     ]);
     return { message: "Rubrique créée." };
@@ -537,13 +542,111 @@ export async function updateItem(itemId: string, _prev: ActionState, formData: F
         code: input.code,
         formula: data.defaultFormula,
         label: input.label,
-        section: input.kind === "GAIN" ? "EARNING" : "DEDUCTION",
+        section: data.kind === "GAIN" ? "EARNING" : "DEDUCTION",
       },
     ]);
     return {
       message: codeChanged
         ? `Rubrique enregistrée (${before.code} → ${input.code}). Formule synchronisée sur vos sociétés.`
         : "Rubrique enregistrée (formule synchronisée sur vos sociétés).",
+    };
+  });
+  if (result?.ok) revalidateSettings("payroll-items");
+  return result;
+}
+
+/** Quick update of calc mode from the plan-de-paie table. */
+export async function updateItemCalc(
+  itemId: string,
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const result = await runAction(async () => {
+    const session = await requirePermission("settings:write");
+    const calc = itemCalcEnum.parse(formObject(formData).calc);
+    const before = await db.payrollItem.findFirst({
+      where: { id: itemId, organizationId: session.organizationId },
+    });
+    if (!before) throw new UserError("Rubrique introuvable.");
+    if (before.kind === "DEDUCTION" && calc !== "AMOUNT") {
+      throw new UserError("Une retenue ne peut être calculée que par montant.");
+    }
+    if (before.calc === calc) return { message: "Calcul inchangé." };
+
+    await db.$transaction(async (tx) => {
+      await tx.payrollItem.update({
+        where: { id: itemId },
+        data: {
+          calc,
+          overtimeCoefficient: calc === "OVERTIME" ? before.overtimeCoefficient : null,
+        },
+      });
+      await audit(
+        session,
+        {
+          action: "item.calc",
+          entity: "PayrollItem",
+          entityId: itemId,
+          summary: `Calcul ${before.code} : ${before.calc} → ${calc}.`,
+          before: { calc: before.calc },
+          after: { calc },
+        },
+        tx,
+      );
+    });
+    return { message: `Mode de calcul mis à jour.` };
+  });
+  if (result?.ok) revalidateSettings("payroll-items");
+  return result;
+}
+
+/** Quick update of default formula from the plan-de-paie table. */
+export async function updateItemFormula(
+  itemId: string,
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const result = await runAction(async () => {
+    const session = await requirePermission("settings:write");
+    const formula = optionalText(200).parse(formObject(formData).defaultFormula) ?? null;
+    const trimmed = formula?.trim() ? formula.trim() : null;
+
+    const before = await db.payrollItem.findFirst({
+      where: { id: itemId, organizationId: session.organizationId },
+    });
+    if (!before) throw new UserError("Rubrique introuvable.");
+    if ((before.defaultFormula ?? null) === trimmed) return { message: "Formule inchangée." };
+
+    await db.$transaction(async (tx) => {
+      await tx.payrollItem.update({ where: { id: itemId }, data: { defaultFormula: trimmed } });
+      await audit(
+        session,
+        {
+          action: "item.formula",
+          entity: "PayrollItem",
+          entityId: itemId,
+          summary: `Formule ${before.code} mise à jour.`,
+          before: { defaultFormula: before.defaultFormula },
+          after: { defaultFormula: trimmed },
+        },
+        tx,
+      );
+    });
+
+    const { syncFormulasAcrossUserCompanies } = await import("@/lib/payroll/formula-catalog");
+    await syncFormulasAcrossUserCompanies(session.userId, [
+      {
+        code: before.code,
+        formula: trimmed,
+        label: before.label,
+        section: before.kind === "GAIN" ? "EARNING" : "DEDUCTION",
+      },
+    ]);
+
+    return {
+      message: trimmed
+        ? "Formule enregistrée et synchronisée sur vos sociétés."
+        : "Formule effacée.",
     };
   });
   if (result?.ok) revalidateSettings("payroll-items");

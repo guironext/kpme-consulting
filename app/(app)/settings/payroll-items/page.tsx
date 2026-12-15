@@ -9,7 +9,7 @@ import {
 import { requirePagePermission } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { formatFcfa } from "@/lib/format";
-import { ITEM_CALC, ITEM_KIND } from "@/lib/labels";
+import { ITEM_CALC, itemTypeLabel } from "@/lib/labels";
 
 /** Auth + DB reads: Instant Navigations would flag every hop under the shell. */
 export const instant = false;
@@ -74,7 +74,7 @@ export default async function PayrollItemsPage() {
                   <Tr key={i.id} className={i.active ? undefined : "opacity-60"}>
                     <Td className="font-mono text-xs">{i.code}</Td>
                     <Td>{i.label}</Td>
-                    <Td>{ITEM_KIND[i.kind]}</Td>
+                    <Td>{itemTypeLabel(i)}</Td>
                     <Td className="text-muted-foreground">{ITEM_CALC[i.calc]}</Td>
                     <Td className="font-mono text-xs text-muted-foreground">
                       {i.defaultFormula?.trim() || "—"}

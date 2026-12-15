@@ -54,6 +54,37 @@ export const LINE_SECTIONS = {
 
 export const ITEM_KIND = { GAIN: "Gain", DEDUCTION: "Retenue" } as const;
 
+/** UI type for plan-de-paie forms (maps to ItemKind + taxable/cnps flags). */
+export const ITEM_TYPE_OPTIONS = [
+  { value: "", label: "\u00a0" },
+  { value: "GAIN", label: "Gain" },
+  { value: "DEDUCTION", label: "Retenue" },
+  { value: "NON_SOUMIS", label: "Non soumis" },
+] as const;
+
+export type ItemTypeUi = "GAIN" | "DEDUCTION" | "NON_SOUMIS";
+
+/** Derive the form type from stored kind + tax/CNPS flags. */
+export function itemTypeUi(item: {
+  kind: "GAIN" | "DEDUCTION";
+  taxable: boolean;
+  cnpsSubject: boolean;
+}): ItemTypeUi {
+  if (item.kind === "DEDUCTION") return "DEDUCTION";
+  if (!item.taxable && !item.cnpsSubject) return "NON_SOUMIS";
+  return "GAIN";
+}
+
+export function itemTypeLabel(item: {
+  kind: "GAIN" | "DEDUCTION";
+  taxable: boolean;
+  cnpsSubject: boolean;
+}): string {
+  const ui = itemTypeUi(item);
+  if (ui === "NON_SOUMIS") return "Non soumis";
+  return ITEM_KIND[ui];
+}
+
 export const ITEM_CALC = {
   AMOUNT: "Montant / quantité × taux",
   OVERTIME: "Heures supplémentaires",
