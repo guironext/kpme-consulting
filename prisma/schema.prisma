@@ -484,6 +484,8 @@ model PayrollItem {
   inKind              Boolean  @default(false)
   defaultRate         Decimal? @db.Decimal(14, 6)
   overtimeCoefficient Decimal? @db.Decimal(8, 4)
+  /// Reusable line formula (BASE, RATE, other codes). Kept per rubrique and synced across the user's companies.
+  defaultFormula      String?
   sortOrder           Int      @default(50)
   active              Boolean  @default(true)
 

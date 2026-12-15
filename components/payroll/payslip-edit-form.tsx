@@ -1,14 +1,21 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { useContext, useMemo, useState } from "react";
+import { Calculator, Plus, Trash2 } from "lucide-react";
 import { updatePayslipLines } from "@/app/(app)/payroll/actions";
 import { ActionForm } from "@/components/ui/action-form";
 import { Button } from "@/components/ui/button";
+import { FieldErrorsContext } from "@/components/ui/field";
 import { Input, Select } from "@/components/ui/form";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
-import { evaluateLineFormula, parseDecimalInput } from "@/lib/payroll/line-formula";
+import { formatFcfa } from "@/lib/format";
+import {
+  evaluateLineFormula,
+  FormulaError,
+  parseDecimalInput,
+  resolveLineFormula,
+} from "@/lib/payroll/line-formula";
 import { LINE_SECTIONS } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
@@ -41,9 +48,7 @@ function newLineId() {
   return `new:${Date.now()}-${tempSeq}`;
 }
 
-function recomputeAmount(line: EditablePayslipLine, peers: EditablePayslipLine[]): string {
-  const formula = line.formula.trim();
-  if (!formula) return line.amount;
+function buildVars(line: EditablePayslipLine, peers: EditablePayslipLine[]): Record<string, number> {
   const base = parseDecimalInput(line.base) ?? 0;
   const rate = parseDecimalInput(line.rate) ?? 0;
   const vars: Record<string, number> = { BASE: base, RATE: rate };
@@ -54,14 +59,76 @@ function recomputeAmount(line: EditablePayslipLine, peers: EditablePayslipLine[]
     const amt = parseDecimalInput(p.amount);
     if (amt !== null) vars[code] = amt;
   }
+  return vars;
+}
+
+/** Normalize common French formula typing (comma decimals, × ÷). */
+function normalizeFormula(formula: string): string {
+  return formula.trim().replace(/×/g, "*").replace(/÷/g, "/").replace(/,/g, ".");
+}
+
+/** Show amount as FCFA grouping (1 234 567); keep empty while typing incomplete values. */
+function formatAmountDisplay(raw: string): string {
+  if (!raw.trim()) return "";
+  const n = parseDecimalInput(raw);
+  if (n === null) return raw;
+  return formatFcfa(n);
+}
+
+/** Accept typed FCFA (spaces, commas) and store a plain numeric string. */
+function parseAmountInput(raw: string): string {
+  const cleaned = raw.replace(/[^\d,.\-]/g, "").trim();
+  if (!cleaned || cleaned === "-" || cleaned === "." || cleaned === ",") return cleaned;
+  const n = parseDecimalInput(cleaned);
+  if (n === null) return cleaned;
+  return String(Math.round(n));
+}
+
+function tryApplyFormula(
+  line: EditablePayslipLine,
+  peers: EditablePayslipLine[],
+): { amount: string; error: string | null } {
+  const formula = normalizeFormula(line.formula);
+  if (!formula) return { amount: line.amount, error: null };
   try {
-    return String(evaluateLineFormula(formula, vars));
-  } catch {
-    return line.amount;
+    // FCFA amounts are whole francs.
+    const amount = String(Math.round(evaluateLineFormula(formula, buildVars(line, peers))));
+    return { amount, error: null };
+  } catch (error) {
+    const message = error instanceof FormulaError ? error.message : "Formule invalide.";
+    return { amount: line.amount, error: message };
   }
 }
 
-/** Full line editor: add, edit, delete, and optional calculation formula. */
+/** Seed default BASE*RATE/100 when needed, then recompute Montant (multi-pass). */
+function recomputeAllLines(
+  source: EditablePayslipLine[],
+): { lines: EditablePayslipLine[]; errors: Record<string, string> } {
+  let working = source.map((l) => {
+    const seeded =
+      resolveLineFormula(normalizeFormula(l.formula), l.base, l.rate) ?? "";
+    return { ...l, formula: seeded };
+  });
+  const nextErrors: Record<string, string> = {};
+  for (let pass = 0; pass < working.length + 1; pass++) {
+    let changed = false;
+    working = working.map((line) => {
+      if (!line.formula.trim()) return line;
+      const { amount, error } = tryApplyFormula(line, working);
+      if (error) {
+        nextErrors[line.id] = error;
+        return line;
+      }
+      delete nextErrors[line.id];
+      if (amount !== line.amount) changed = true;
+      return { ...line, amount };
+    });
+    if (!changed) break;
+  }
+  return { lines: working, errors: nextErrors };
+}
+
+/** Full line editor: add, edit, delete, and apply calculation formulas into Montant. */
 export function PayslipEditForm({
   payslipId,
   lines: initialLines,
@@ -69,7 +136,11 @@ export function PayslipEditForm({
   payslipId: string;
   lines: EditablePayslipLine[];
 }) {
-  const [lines, setLines] = useState<EditablePayslipLine[]>(initialLines);
+  // Auto-seed formulas (BASE * RATE / 100) and fill Montant on first render.
+  const [boot] = useState(() => recomputeAllLines(initialLines));
+  const [lines, setLines] = useState<EditablePayslipLine[]>(boot.lines);
+  const [errors, setErrors] = useState<Record<string, string>>(boot.errors);
+  const [amountFocusId, setAmountFocusId] = useState<string | null>(null);
 
   const payload = useMemo(
     () =>
@@ -82,25 +153,76 @@ export function PayslipEditForm({
           base: l.base,
           rate: l.rate,
           amount: l.amount,
-          formula: l.formula,
+          formula: normalizeFormula(l.formula),
           note: l.note,
         })),
       }),
     [lines],
   );
 
-  function patchLine(id: string, patch: Partial<EditablePayslipLine>) {
-    setLines((prev) => {
-      const next = prev.map((l) => (l.id === id ? { ...l, ...patch } : l));
-      return next.map((l) => {
-        if (l.id !== id) return l;
-        const merged = { ...l, ...patch };
-        if (merged.formula.trim()) {
-          return { ...merged, amount: recomputeAmount(merged, next) };
-        }
-        return merged;
-      });
+  function setLineError(id: string, error: string | null) {
+    setErrors((prevErr) => {
+      const copy = { ...prevErr };
+      if (error) copy[id] = error;
+      else delete copy[id];
+      return copy;
     });
+  }
+
+  function patchLine(id: string, patch: Partial<EditablePayslipLine>, opts?: { apply?: boolean }) {
+    const next = lines.map((l) => (l.id === id ? { ...l, ...patch } : l));
+    const merged = next.find((l) => l.id === id);
+    if (!merged) return;
+
+    // While typing the formula, keep the text; calculate on blur / Appliquer.
+    if (opts?.apply === false && patch.formula !== undefined) {
+      setLines(next);
+      return;
+    }
+
+    // Base / Taux / Appliquer: seed default formula if needed, then recompute all lines.
+    const shouldApply =
+      opts?.apply === true ||
+      patch.base !== undefined ||
+      patch.rate !== undefined ||
+      (opts?.apply !== false && Boolean(merged.formula.trim()));
+
+    if (!shouldApply) {
+      setLines(next);
+      return;
+    }
+
+    const seeded = next.map((l) => {
+      if (l.id !== id) return l;
+      const formula =
+        resolveLineFormula(normalizeFormula(l.formula), l.base, l.rate) ??
+        normalizeFormula(l.formula);
+      return { ...l, formula };
+    });
+    const { lines: recomputed, errors: nextErrors } = recomputeAllLines(seeded);
+    setErrors(nextErrors);
+    setLines(recomputed);
+  }
+
+  function applyFormula(id: string) {
+    const line = lines.find((l) => l.id === id);
+    if (!line) return;
+    const formula =
+      resolveLineFormula(normalizeFormula(line.formula), line.base, line.rate) ?? "";
+    if (!formula) {
+      setLineError(id, "Saisissez une formule (ou Base et Taux) avant d'appliquer.");
+      return;
+    }
+    const seeded = lines.map((l) => (l.id === id ? { ...l, formula } : l));
+    const { lines: next, errors: nextErrors } = recomputeAllLines(seeded);
+    setErrors(nextErrors);
+    setLines(next);
+  }
+
+  function applyAllFormulas() {
+    const { lines: next, errors: nextErrors } = recomputeAllLines(lines);
+    setErrors(nextErrors);
+    setLines(next);
   }
 
   function addLine(section: Section) {
@@ -122,17 +244,85 @@ export function PayslipEditForm({
 
   function removeLine(id: string) {
     setLines((prev) => (prev.length <= 1 ? prev : prev.filter((l) => l.id !== id)));
+    setErrors((prev) => {
+      const copy = { ...prev };
+      delete copy[id];
+      return copy;
+    });
   }
 
   return (
     <ActionForm action={updatePayslipLines.bind(null, payslipId)} className="flex flex-col gap-4">
       <input type="hidden" name="payload" value={payload} />
-      <p className="px-5 pt-2 text-xs text-muted-foreground">
-        Formule : utilisez <code className="rounded bg-muted px-1">BASE</code>,{" "}
-        <code className="rounded bg-muted px-1">RATE</code> et les codes des autres lignes (ex.{" "}
-        <code className="rounded bg-muted px-1">BASE * RATE / 100</code> ou{" "}
-        <code className="rounded bg-muted px-1">SALAIRE_BASE * 0.07</code>).
-      </p>
+      <PayslipEditFormFields
+        lines={lines}
+        errors={errors}
+        amountFocusId={amountFocusId}
+        setAmountFocusId={setAmountFocusId}
+        patchLine={patchLine}
+        applyFormula={applyFormula}
+        applyAllFormulas={applyAllFormulas}
+        removeLine={removeLine}
+        addLine={addLine}
+      />
+    </ActionForm>
+  );
+}
+
+function PayslipEditFormFields({
+  lines,
+  errors,
+  amountFocusId,
+  setAmountFocusId,
+  patchLine,
+  applyFormula,
+  applyAllFormulas,
+  removeLine,
+  addLine,
+}: {
+  lines: EditablePayslipLine[];
+  errors: Record<string, string>;
+  amountFocusId: string | null;
+  setAmountFocusId: (id: string | null) => void;
+  patchLine: (id: string, patch: Partial<EditablePayslipLine>, opts?: { apply?: boolean }) => void;
+  applyFormula: (id: string) => void;
+  applyAllFormulas: () => void;
+  removeLine: (id: string) => void;
+  addLine: (section: Section) => void;
+}) {
+  const fieldErrors = useContext(FieldErrorsContext);
+  const lineIndexById = useMemo(() => {
+    const map = new Map<string, number>();
+    lines.forEach((l, i) => map.set(l.id, i));
+    return map;
+  }, [lines]);
+
+  function serverError(lineId: string, field: string): string | undefined {
+    const index = lineIndexById.get(lineId);
+    if (index === undefined) return undefined;
+    return fieldErrors[`lines.${index}.${field}`]?.[0];
+  }
+
+  function lineHasServerError(lineId: string): boolean {
+    const index = lineIndexById.get(lineId);
+    if (index === undefined) return false;
+    const prefix = `lines.${index}.`;
+    return Object.keys(fieldErrors).some((key) => key === `lines.${index}` || key.startsWith(prefix));
+  }
+
+  return (
+    <>
+      <div className="flex flex-wrap items-start justify-between gap-3 px-5 pt-2">
+        <p className="text-xs text-muted-foreground">
+          Montant calculé automatiquement (<code className="rounded bg-muted px-1">BASE * RATE / 100</code>{" "}
+          si Base et Taux sont renseignés). La formule est conservée à l&apos;enregistrement sur
+          toutes vos sociétés. Corrigez au besoin puis{" "}
+          <strong>Appliquer</strong> / Enregistrer.
+        </p>
+        <Button type="button" variant="outline" size="sm" onClick={applyAllFormulas}>
+          <Calculator className="size-4" aria-hidden /> Recalculer les montants
+        </Button>
+      </div>
       <TableWrap>
         <Table>
           <thead>
@@ -143,9 +333,9 @@ export function PayslipEditForm({
               <Th className="text-right">Base</Th>
               <Th className="text-right">Taux</Th>
               <Th>Formule</Th>
-              <Th className="text-right">Montant</Th>
+              <Th className="text-right">Montant (FCFA)</Th>
               <Th>Note</Th>
-              <Th className="w-10" />
+              <Th className="w-24" />
             </tr>
           </thead>
           <tbody>
@@ -166,98 +356,195 @@ export function PayslipEditForm({
                       </Td>
                     </Tr>
                   ) : (
-                    sectionLines.map((l) => (
-                      <Tr key={l.id} className={muted ? "text-muted-foreground" : undefined}>
-                        <Td>
-                          <Input
-                            value={l.code}
-                            onChange={(e) => patchLine(l.id, { code: e.target.value })}
-                            aria-label={`Code ${l.label}`}
-                            className="h-9 w-28 font-mono text-xs uppercase"
-                          />
-                        </Td>
-                        <Td>
-                          <Input
-                            value={l.label}
-                            onChange={(e) => patchLine(l.id, { label: e.target.value })}
-                            aria-label="Libellé"
-                            className="h-9 min-w-[10rem]"
-                          />
-                        </Td>
-                        <Td>
-                          <Select
-                            value={l.section}
-                            onChange={(e) => patchLine(l.id, { section: e.target.value as Section })}
-                            aria-label="Section"
-                            className="h-9 min-w-[9rem]"
-                          >
-                            {ORDER.map((s) => (
-                              <option key={s} value={s}>
-                                {LINE_SECTIONS[s]}
-                              </option>
-                            ))}
-                          </Select>
-                        </Td>
-                        <Td className="text-right">
-                          <Input
-                            value={l.base}
-                            onChange={(e) => patchLine(l.id, { base: e.target.value })}
-                            inputMode="decimal"
-                            aria-label="Base"
-                            className="ml-auto h-9 w-28 text-right tabular-nums"
-                          />
-                        </Td>
-                        <Td className="text-right">
-                          <Input
-                            value={l.rate}
-                            onChange={(e) => patchLine(l.id, { rate: e.target.value })}
-                            inputMode="decimal"
-                            aria-label="Taux"
-                            className="ml-auto h-9 w-24 text-right tabular-nums"
-                          />
-                        </Td>
-                        <Td>
-                          <Input
-                            value={l.formula}
-                            onChange={(e) => patchLine(l.id, { formula: e.target.value })}
-                            placeholder="BASE * RATE / 100"
-                            aria-label="Formule"
-                            className="h-9 min-w-[9rem] font-mono text-xs"
-                          />
-                        </Td>
-                        <Td className="text-right">
-                          <Input
-                            value={l.amount}
-                            onChange={(e) => patchLine(l.id, { amount: e.target.value, formula: "" })}
-                            inputMode="decimal"
-                            required
-                            aria-label="Montant"
-                            className="ml-auto h-9 w-32 text-right tabular-nums"
-                            title={l.formula ? "Montant calculé par la formule (effacez la formule pour forcer)" : undefined}
-                          />
-                        </Td>
-                        <Td>
-                          <Input
-                            value={l.note}
-                            onChange={(e) => patchLine(l.id, { note: e.target.value })}
-                            aria-label="Note"
-                            className="h-9 min-w-[7rem] text-xs"
-                          />
-                        </Td>
-                        <Td className="text-right">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            aria-label={`Supprimer ${l.label}`}
-                            disabled={lines.length <= 1}
-                            onClick={() => removeLine(l.id)}
-                          >
-                            <Trash2 className="size-4" aria-hidden />
-                          </Button>
-                        </Td>
-                      </Tr>
-                    ))
+                    sectionLines.map((l) => {
+                      const hasFormula = Boolean(l.formula.trim());
+                      const codeErr = serverError(l.id, "code");
+                      const labelErr = serverError(l.id, "label");
+                      const lineInvalid = lineHasServerError(l.id) || Boolean(errors[l.id]);
+                      return (
+                        <Tr
+                          key={l.id}
+                          className={cn(
+                            muted && !lineInvalid && "text-muted-foreground",
+                            lineInvalid && "bg-destructive/15 ring-1 ring-inset ring-destructive/40",
+                          )}
+                        >
+                          <Td>
+                            <Input
+                              value={l.code}
+                              onChange={(e) =>
+                                patchLine(l.id, {
+                                  code: e.target.value.replace(/[^A-Za-z0-9_]/g, ""),
+                                })
+                              }
+                              inputMode="text"
+                              autoCapitalize="characters"
+                              spellCheck={false}
+                              aria-label={`Code ${l.label}`}
+                              aria-invalid={Boolean(codeErr) || undefined}
+                              title="Lettres, chiffres ou _ (ex. 1000)"
+                              className={cn(
+                                "h-9 w-28 font-mono text-xs uppercase",
+                                codeErr && "border-destructive focus-visible:outline-destructive",
+                              )}
+                            />
+                            {codeErr ? (
+                              <p role="alert" className="mt-1 text-[11px] text-destructive">
+                                {codeErr}
+                              </p>
+                            ) : null}
+                          </Td>
+                          <Td>
+                            <Input
+                              value={l.label}
+                              onChange={(e) => patchLine(l.id, { label: e.target.value })}
+                              aria-label="Libellé"
+                              aria-invalid={Boolean(labelErr) || undefined}
+                              className={cn(
+                                "h-9 min-w-[10rem]",
+                                labelErr && "border-destructive focus-visible:outline-destructive",
+                              )}
+                            />
+                            {labelErr ? (
+                              <p role="alert" className="mt-1 text-[11px] text-destructive">
+                                {labelErr}
+                              </p>
+                            ) : null}
+                          </Td>
+                          <Td>
+                            <Select
+                              value={l.section}
+                              onChange={(e) => patchLine(l.id, { section: e.target.value as Section })}
+                              aria-label="Section"
+                              className="h-9 min-w-[9rem]"
+                            >
+                              {ORDER.map((s) => (
+                                <option key={s} value={s}>
+                                  {LINE_SECTIONS[s]}
+                                </option>
+                              ))}
+                            </Select>
+                          </Td>
+                          <Td className="text-right">
+                            <Input
+                              value={l.base}
+                              onChange={(e) => patchLine(l.id, { base: e.target.value })}
+                              inputMode="decimal"
+                              aria-label="Base"
+                              className="ml-auto h-9 w-28 text-right tabular-nums"
+                            />
+                          </Td>
+                          <Td className="text-right">
+                            <Input
+                              value={l.rate}
+                              onChange={(e) => patchLine(l.id, { rate: e.target.value })}
+                              inputMode="decimal"
+                              aria-label="Taux"
+                              className="ml-auto h-9 w-24 text-right tabular-nums"
+                            />
+                          </Td>
+                          <Td>
+                            <div className="flex min-w-[12rem] flex-col gap-1">
+                              <div className="flex items-center gap-1">
+                                <Input
+                                  value={l.formula}
+                                  onChange={(e) =>
+                                    patchLine(l.id, { formula: e.target.value }, { apply: false })
+                                  }
+                                  onBlur={() => applyFormula(l.id)}
+                                  placeholder="BASE * RATE / 100"
+                                  aria-label="Formule"
+                                  className="h-9 flex-1 font-mono text-xs"
+                                />
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  size="sm"
+                                  className="shrink-0 gap-1 px-2"
+                                  title="Recalculer Montant (conserve la formule)"
+                                  aria-label="Appliquer la formule"
+                                  onClick={() => applyFormula(l.id)}
+                                >
+                                  <Calculator className="size-3.5" aria-hidden />
+                                  <span className="hidden sm:inline">Appliquer</span>
+                                </Button>
+                              </div>
+                              {errors[l.id] ? (
+                                <p className="text-[11px] text-destructive">{errors[l.id]}</p>
+                              ) : null}
+                            </div>
+                          </Td>
+                          <Td className="text-right">
+                            <div className="ml-auto flex w-48 items-center justify-end gap-1.5">
+                              <Input
+                                value={
+                                  amountFocusId === l.id ? l.amount : formatAmountDisplay(l.amount)
+                                }
+                                onFocus={() => setAmountFocusId(l.id)}
+                                onBlur={() => {
+                                  setAmountFocusId(null);
+                                  // With a formula, Montant always comes from the formula (kept).
+                                  if (l.formula.trim()) {
+                                    applyFormula(l.id);
+                                    return;
+                                  }
+                                  const n = parseDecimalInput(l.amount);
+                                  if (n !== null) {
+                                    patchLine(
+                                      l.id,
+                                      { amount: String(Math.round(n)) },
+                                      { apply: false },
+                                    );
+                                  }
+                                }}
+                                onChange={(e) =>
+                                  patchLine(
+                                    l.id,
+                                    { amount: parseAmountInput(e.target.value) },
+                                    { apply: false },
+                                  )
+                                }
+                                inputMode="numeric"
+                                required
+                                aria-label="Montant en FCFA"
+                                className={cn(
+                                  "h-9 w-36 text-right tabular-nums",
+                                  hasFormula && "bg-primary-soft/40 font-semibold text-foreground",
+                                )}
+                                title={
+                                  hasFormula
+                                    ? "Résultat de la formule (conservée). Effacez la formule pour forcer un montant libre."
+                                    : "Montant en FCFA"
+                                }
+                              />
+                              <span className="shrink-0 text-xs font-medium text-muted-foreground">
+                                FCFA
+                              </span>
+                            </div>
+                          </Td>
+                          <Td>
+                            <Input
+                              value={l.note}
+                              onChange={(e) => patchLine(l.id, { note: e.target.value })}
+                              aria-label="Note"
+                              className="h-9 min-w-[7rem] text-xs"
+                            />
+                          </Td>
+                          <Td className="text-right">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              aria-label={`Supprimer ${l.label}`}
+                              disabled={lines.length <= 1}
+                              onClick={() => removeLine(l.id)}
+                            >
+                              <Trash2 className="size-4" aria-hidden />
+                            </Button>
+                          </Td>
+                        </Tr>
+                      );
+                    })
                   )}
                 </SectionBlock>
               );
@@ -271,7 +558,7 @@ export function PayslipEditForm({
         </Button>
         <SubmitButton pendingLabel="Enregistrement…">Enregistrer les modifications</SubmitButton>
       </div>
-    </ActionForm>
+    </>
   );
 }
 

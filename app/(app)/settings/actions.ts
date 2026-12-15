@@ -294,7 +294,7 @@ const itemSchema = z.object({
     .string({ message: "Code requis." })
     .trim()
     .toUpperCase()
-    .regex(/^[A-Z0-9_]{2,30}$/, "Code : 2 à 30 caractères, lettres majuscules, chiffres ou _."),
+    .regex(/^[A-Z0-9_]{1,30}$/, "Code : lettres, chiffres ou _ (ex. 1000, SALAIRE_BASE)."),
   label: requiredText("Libellé"),
   description: optionalText(300),
   kind: z.enum(["GAIN", "DEDUCTION"]),
@@ -308,6 +308,7 @@ const itemSchema = z.object({
     .optional()
     .transform((s) => (s ? s.replace(",", ".") : undefined))
     .pipe(z.string().regex(/^\d+(\.\d+)?$/, "Taux invalide.").optional()),
+  defaultFormula: optionalText(200),
   overtimeCoefficientPercent: z
     .string()
     .optional()
@@ -334,6 +335,7 @@ function itemData(input: z.infer<typeof itemSchema>) {
     inKind: isGain && input.inKind === "on",
     exemptCeiling: isGain ? (input.exemptCeiling ?? null) : null,
     defaultRate: input.defaultRate ?? null,
+    defaultFormula: input.defaultFormula?.trim() ? input.defaultFormula.trim() : null,
     overtimeCoefficient:
       input.calc === "OVERTIME" && input.overtimeCoefficientPercent
         ? String(Number(input.overtimeCoefficientPercent) / 100)
@@ -346,14 +348,36 @@ export async function createItem(_prev: ActionState, formData: FormData): Promis
   const result = await runAction(async () => {
     const session = await requirePermission("settings:write");
     const input = itemSchema.parse(formObject(formData));
+    const data = itemData(input);
     try {
       await db.$transaction(async (tx) => {
-        const created = await tx.payrollItem.create({ data: { organizationId: session.organizationId, code: input.code, ...itemData(input) } });
-        await audit(session, { action: "item.create", entity: "PayrollItem", entityId: created.id, summary: `Nouvelle rubrique ${input.code}.`, after: input }, tx);
+        const created = await tx.payrollItem.create({
+          data: { organizationId: session.organizationId, code: input.code, ...data },
+        });
+        await audit(
+          session,
+          {
+            action: "item.create",
+            entity: "PayrollItem",
+            entityId: created.id,
+            summary: `Nouvelle rubrique ${input.code}.`,
+            after: input,
+          },
+          tx,
+        );
       });
     } catch (error) {
       uniqueGuard(error, `Le code ${input.code} existe déjà.`);
     }
+    const { syncFormulasAcrossUserCompanies } = await import("@/lib/payroll/formula-catalog");
+    await syncFormulasAcrossUserCompanies(session.userId, [
+      {
+        code: input.code,
+        formula: data.defaultFormula,
+        label: input.label,
+        section: input.kind === "GAIN" ? "EARNING" : "DEDUCTION",
+      },
+    ]);
     return { message: "Rubrique créée." };
   });
   if (result?.ok) revalidateSettings("payroll-items");
@@ -365,14 +389,37 @@ export async function updateItem(itemId: string, _prev: ActionState, formData: F
     const session = await requirePermission("settings:write");
     const raw = formObject(formData);
     const input = itemSchema.parse(raw);
-    const before = await db.payrollItem.findFirst({ where: { id: itemId, organizationId: session.organizationId } });
+    const before = await db.payrollItem.findFirst({
+      where: { id: itemId, organizationId: session.organizationId },
+    });
     if (!before) throw new UserError("Rubrique introuvable.");
     if (before.code !== input.code) throw new UserError("Le code d'une rubrique ne peut pas être modifié.");
+    const data = itemData(input);
     await db.$transaction(async (tx) => {
-      await tx.payrollItem.update({ where: { id: itemId }, data: itemData(input) });
-      await audit(session, { action: "item.update", entity: "PayrollItem", entityId: itemId, summary: `Modification de la rubrique ${before.code}.`, before, after: input }, tx);
+      await tx.payrollItem.update({ where: { id: itemId }, data });
+      await audit(
+        session,
+        {
+          action: "item.update",
+          entity: "PayrollItem",
+          entityId: itemId,
+          summary: `Modification de la rubrique ${before.code}.`,
+          before,
+          after: input,
+        },
+        tx,
+      );
     });
-    return { message: "Rubrique enregistrée." };
+    const { syncFormulasAcrossUserCompanies } = await import("@/lib/payroll/formula-catalog");
+    await syncFormulasAcrossUserCompanies(session.userId, [
+      {
+        code: input.code,
+        formula: data.defaultFormula,
+        label: input.label,
+        section: input.kind === "GAIN" ? "EARNING" : "DEDUCTION",
+      },
+    ]);
+    return { message: "Rubrique enregistrée (formule synchronisée sur vos sociétés)." };
   });
   if (result?.ok) revalidateSettings("payroll-items");
   return result;

@@ -6,7 +6,7 @@ import { PrismaClient } from "@/generated/prisma/client";
  * Bump when `prisma generate` adds fields/models that a long-lived `next dev`
  * PrismaClient singleton would otherwise keep serving from an old data model.
  */
-const PRISMA_SCHEMA_VERSION = 5;
+const PRISMA_SCHEMA_VERSION = 7;
 
 const globalForPrisma = globalThis as unknown as {
   prisma?: PrismaClient;
@@ -47,7 +47,12 @@ function isStaleClient(client: PrismaClient): boolean {
   if (orgFields != null && !orgFields.has("logoBytes")) return true;
   const establishmentFields = modelFieldNames(client, "Establishment");
   // Drop clients built before Establishment.code existed.
-  return establishmentFields != null && !establishmentFields.has("code");
+  if (establishmentFields != null && !establishmentFields.has("code")) return true;
+  const payrollItemFields = modelFieldNames(client, "PayrollItem");
+  // Drop clients built before PayrollItem.defaultFormula existed.
+  if (payrollItemFields != null && !payrollItemFields.has("defaultFormula")) return true;
+  const payslipLineFields = modelFieldNames(client, "PayslipLine");
+  return payslipLineFields != null && !payslipLineFields.has("formula");
 }
 
 function getClient(): PrismaClient {

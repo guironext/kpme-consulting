@@ -15,6 +15,11 @@ import { UserError } from "@/lib/errors";
 import { db } from "@/lib/db";
 import { periodLabel, toIsoDate } from "@/lib/format";
 import { checkPayslip, type ControlAlert } from "./controls";
+import {
+  applyFormulasToLines,
+  loadDefaultFormulas,
+  totalsFromLines,
+} from "./formula-catalog";
 
 type SessionLike = Pick<AppSession, "organizationId" | "userId" | "displayName">;
 
@@ -151,6 +156,7 @@ export async function calculatePeriod(
   }));
   const itemById = new Map(itemRows.map((i) => [i.id, i]));
   const previousNet = new Map(previous.map((p) => [p.employeeId, Number(p.netPay)]));
+  const formulasByCode = await loadDefaultFormulas(orgId);
 
   // One contract per employee: the most recent one that overlaps the period.
   const contractByEmployee = new Map<string, (typeof contracts)[number]>();
@@ -236,6 +242,21 @@ export async function calculatePeriod(
       const result = calculate(context, rules);
       const id = randomUUID();
       const usedCodes = new Set(elements.map((e) => e.itemCode));
+      const enrichedLines = applyFormulasToLines(
+        result.lines.map((line) => ({
+          code: line.code,
+          label: line.label,
+          section: line.section,
+          base: line.base?.toString() ?? null,
+          rate: line.rate?.toString() ?? null,
+          amount: line.amount.toString(),
+          formula: null as string | null,
+          note: line.note ?? null,
+          sortOrder: line.sortOrder,
+        })),
+        formulasByCode,
+      );
+      const lineTotals = totalsFromLines(enrichedLines);
 
       payslipRows.push({
         id,
@@ -270,30 +291,31 @@ export async function calculatePeriod(
           JSON.stringify({ ...context, items: items.filter((i) => usedCodes.has(i.code)) }),
         ),
         rulesAsOf: new Date(`${end}T00:00:00.000Z`),
-        gross: result.totals.gross.toString(),
+        gross: String(lineTotals.gross),
         cnpsBase: result.totals.cnpsBase.toString(),
         taxableGross: result.totals.taxableGross.toString(),
         itsBase: result.totals.itsBase.toString(),
-        employeeContributions: result.totals.employeeContributions.toString(),
-        its: result.totals.its.toString(),
-        deductions: result.totals.deductions.toString(),
+        employeeContributions: String(lineTotals.employeeContributions),
+        its: String(lineTotals.its),
+        deductions: String(lineTotals.deductions),
         netTaxable: result.totals.netTaxable.toString(),
-        netPay: result.totals.netPay.toString(),
-        employerContributions: result.totals.employerContributions.toString(),
-        employerTaxes: result.totals.employerTaxes.toString(),
-        employerCost: result.totals.employerCost.toString(),
+        netPay: String(lineTotals.netPay),
+        employerContributions: String(lineTotals.employerContributions),
+        employerTaxes: String(lineTotals.employerTaxes),
+        employerCost: String(lineTotals.employerCost),
         warnings: result.warnings.map((w) => ({ code: w.code, message: w.message })),
       });
-      for (const line of result.lines) {
+      for (const line of enrichedLines) {
         lineRows.push({
           organizationId: orgId,
           payslipId: id,
           code: line.code,
           label: line.label,
-          section: line.section,
-          base: line.base?.toString() ?? null,
-          rate: line.rate?.toString() ?? null,
-          amount: line.amount.toString(),
+          section: line.section as Prisma.PayslipLineCreateManyInput["section"],
+          base: line.base,
+          rate: line.rate,
+          amount: line.amount,
+          formula: line.formula,
           note: line.note ?? null,
           sortOrder: line.sortOrder,
         });
@@ -535,11 +557,28 @@ export async function calculateEmployeePayslip(
 
   const payslipId = randomUUID();
   const usedCodes = new Set(elements.map((e) => e.itemCode));
+  const formulasByCode = await loadDefaultFormulas(orgId);
+  const enrichedLines = applyFormulasToLines(
+    result.lines.map((line) => ({
+      code: line.code,
+      label: line.label,
+      section: line.section,
+      base: line.base?.toString() ?? null,
+      rate: line.rate?.toString() ?? null,
+      amount: line.amount.toString(),
+      formula: null as string | null,
+      note: line.note ?? null,
+      sortOrder: line.sortOrder,
+    })),
+    formulasByCode,
+  );
+  const lineTotals = totalsFromLines(enrichedLines);
+
   const alerts = checkPayslip({
     employeeId: employee.id,
     label,
-    netPay: result.totals.netPay.toNumber(),
-    gross: result.totals.gross.toNumber(),
+    netPay: lineTotals.netPay,
+    gross: lineTotals.gross,
     previousNetPay: previous ? Number(previous.netPay) : null,
   });
 
@@ -593,18 +632,18 @@ export async function calculateEmployeePayslip(
           JSON.stringify({ ...context, items: items.filter((i) => usedCodes.has(i.code)) }),
         ),
         rulesAsOf: new Date(`${end}T00:00:00.000Z`),
-        gross: result.totals.gross.toString(),
+        gross: String(lineTotals.gross),
         cnpsBase: result.totals.cnpsBase.toString(),
         taxableGross: result.totals.taxableGross.toString(),
         itsBase: result.totals.itsBase.toString(),
-        employeeContributions: result.totals.employeeContributions.toString(),
-        its: result.totals.its.toString(),
-        deductions: result.totals.deductions.toString(),
+        employeeContributions: String(lineTotals.employeeContributions),
+        its: String(lineTotals.its),
+        deductions: String(lineTotals.deductions),
         netTaxable: result.totals.netTaxable.toString(),
-        netPay: result.totals.netPay.toString(),
-        employerContributions: result.totals.employerContributions.toString(),
-        employerTaxes: result.totals.employerTaxes.toString(),
-        employerCost: result.totals.employerCost.toString(),
+        netPay: String(lineTotals.netPay),
+        employerContributions: String(lineTotals.employerContributions),
+        employerTaxes: String(lineTotals.employerTaxes),
+        employerCost: String(lineTotals.employerCost),
         warnings: [
           ...result.warnings.map((w) => ({ code: w.code, message: w.message })),
           ...(payslipType !== "NORMAL"
@@ -618,17 +657,24 @@ export async function calculateEmployeePayslip(
         ],
       },
     });
-    if (result.lines.length) {
+    if (enrichedLines.length) {
       await tx.payslipLine.createMany({
-        data: result.lines.map((line) => ({
+        data: enrichedLines.map((line) => ({
           organizationId: orgId,
           payslipId,
           code: line.code,
           label: line.label,
-          section: line.section,
-          base: line.base?.toString() ?? null,
-          rate: line.rate?.toString() ?? null,
-          amount: line.amount.toString(),
+          section: line.section as
+            | "EARNING"
+            | "EMPLOYEE_CONTRIBUTION"
+            | "TAX"
+            | "DEDUCTION"
+            | "EMPLOYER_CONTRIBUTION"
+            | "EMPLOYER_TAX",
+          base: line.base,
+          rate: line.rate,
+          amount: line.amount,
+          formula: line.formula,
           note: line.note ?? null,
           sortOrder: line.sortOrder,
         })),

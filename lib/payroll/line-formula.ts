@@ -3,7 +3,32 @@
  * Allowed: numbers, + - * / ( ), and identifiers BASE, RATE, or other line codes.
  */
 
-const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** Letter codes (SALAIRE_BASE) or numeric rubrique codes (1000). */
+const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$|^\d+$/;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Default when a line has both Base and Taux (engine rates are percentages, e.g. 6.3). */
+export const RATE_OF_BASE_FORMULA = "BASE * RATE / 100";
+
+/**
+ * Prefer an explicit / catalog formula; otherwise use BASE * RATE / 100 when both are set.
+ */
+export function resolveLineFormula(
+  formula: string | null | undefined,
+  base: string | null | undefined,
+  rate: string | null | undefined,
+  catalogFormula?: string | null,
+): string | null {
+  const explicit = (formula?.trim() || catalogFormula?.trim() || "") || "";
+  if (explicit) return explicit;
+  const hasBase = parseDecimalInput(base ?? "") !== null;
+  const hasRate = parseDecimalInput(rate ?? "") !== null;
+  if (hasBase && hasRate) return RATE_OF_BASE_FORMULA;
+  return null;
+}
 
 export type FormulaVars = Record<string, number>;
 
@@ -20,19 +45,23 @@ export function evaluateLineFormula(formula: string, vars: FormulaVars): number 
   if (!src) throw new FormulaError("Formule vide.");
 
   // Replace identifiers with numeric literals (longest-first to avoid partials).
+  // Numeric codes (e.g. 1000) are equivalent to letter codes as line references.
   const names = Object.keys(vars).sort((a, b) => b.length - a.length);
   let expr = src;
   for (const name of names) {
     if (!IDENT.test(name)) continue;
     const value = vars[name]!;
     if (!Number.isFinite(value)) throw new FormulaError(`Variable « ${name} » invalide.`);
-    expr = expr.replace(new RegExp(`\\b${name}\\b`, "gi"), `(${value})`);
+    const pattern = new RegExp(`(?<![A-Za-z0-9_])${escapeRegExp(name)}(?![A-Za-z0-9_])`, "gi");
+    expr = expr.replace(pattern, `(${value})`);
   }
 
-  // Reject any remaining identifier (unknown variable).
+  // Reject any remaining letter identifier (unknown variable).
   const leftover = expr.match(/[A-Za-z_][A-Za-z0-9_]*/);
   if (leftover) {
-    throw new FormulaError(`Variable inconnue « ${leftover[0]} ». Utilisez BASE, RATE ou un code de ligne.`);
+    throw new FormulaError(
+      `Variable inconnue « ${leftover[0]} ». Utilisez BASE, RATE ou un code de ligne (ex. 1000).`,
+    );
   }
 
   if (!/^[\d+\-*/().\s]+$/.test(expr)) {

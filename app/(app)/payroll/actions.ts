@@ -15,11 +15,13 @@ import {
   calculatePeriod,
   type IssuablePayslipType,
 } from "@/lib/payroll/service";
+import { syncFormulasAcrossUserCompanies } from "@/lib/payroll/formula-catalog";
 import {
   evaluateLineFormula,
   FormulaError,
   moneyString,
   parseDecimalInput,
+  resolveLineFormula,
 } from "@/lib/payroll/line-formula";
 import { formObject } from "@/lib/validation/common";
 
@@ -285,7 +287,8 @@ const editableLineSchema = z.object({
     .trim()
     .min(1, "Code requis.")
     .max(40)
-    .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "Code : lettres, chiffres et _ (sans espace)."),
+    // Numeric rubrique codes (e.g. "1000") are valid.
+    .regex(/^[A-Za-z0-9_]+$/, "Code : lettres, chiffres ou _ (ex. 1000, SALAIRE_BASE)."),
   label: z.string().trim().min(1, "Libellé requis.").max(200),
   section: LINE_SECTIONS_ENUM,
   base: z.string().optional(),
@@ -366,7 +369,7 @@ export async function updatePayslipLines(
     const resolved: Resolved[] = active.map((line, index) => {
       const base = parseDecimalInput(line.base ?? "");
       const rate = parseDecimalInput(line.rate ?? "");
-      const formula = (line.formula ?? "").trim() || null;
+      const formula = resolveLineFormula(line.formula, line.base, line.rate);
       let amount: number | null = parseDecimalInput(line.amount ?? "");
 
       if (formula) {
@@ -378,8 +381,7 @@ export async function updatePayslipLines(
           });
         } catch (error) {
           if (error instanceof FormulaError && /Variable inconnue/i.test(error.message)) {
-            // Defer cross-line evaluation.
-            amount = null;
+            // Defer cross-line evaluation; keep the form amount as a seed.
           } else if (error instanceof FormulaError) {
             throw new UserError(`${line.label || line.code} : ${error.message}`);
           } else {
@@ -388,9 +390,10 @@ export async function updatePayslipLines(
         }
       }
 
-      if (amount === null) {
+      if (amount === null && !formula) {
         throw new UserError(`${line.label || line.code} : indiquez un montant ou une formule.`);
       }
+      if (amount === null) amount = 0;
 
       return {
         id: line.id,
@@ -537,7 +540,23 @@ export async function updatePayslipLines(
       );
     });
 
-    return { message: "Bulletin mis à jour." };
+    // Keep formulas on payroll rubriques for every company of this user (numeric codes included).
+    const formulaEntries = resolved
+      .filter((r) => Boolean(r.formula?.trim()))
+      .map((r) => ({
+        code: r.code,
+        formula: r.formula,
+        label: r.label,
+        section: r.section,
+      }));
+    const synced = await syncFormulasAcrossUserCompanies(session.userId, formulaEntries);
+
+    return {
+      message:
+        synced > 0
+          ? `Bulletin mis à jour. Formules conservées sur ${synced} rubrique(s) de vos sociétés.`
+          : "Bulletin mis à jour.",
+    };
   });
 
   if (result?.ok) {
@@ -551,6 +570,8 @@ export async function updatePayslipLines(
       revalidatePath(`/gestionnaire/paie/${payslip.periodId}/payslips/${payslipId}`);
       revalidatePath(`/gestionnaire/bulletins/${payslip.periodId}`);
       revalidatePath(`/bulletins/${payslip.periodId}`);
+      revalidatePath("/settings/payroll-items");
+      revalidatePath("/gestionnaire/parametres/payroll-items");
     }
   }
   return result;

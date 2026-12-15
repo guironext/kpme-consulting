@@ -52,6 +52,21 @@ function ItemFields({ item, idPrefix }: { item?: PayrollItem; idPrefix: string }
       <Field label="Taux par défaut" name="defaultRate" id={id("rate")} hint="Quantité × taux, ou % du salaire de base.">
         <Input id={id("rate")} name="defaultRate" inputMode="decimal" defaultValue={item?.defaultRate ? String(Number(item.defaultRate)) : ""} />
       </Field>
+      <Field
+        label="Formule de calcul"
+        name="defaultFormula"
+        id={id("formula")}
+        hint="Conservée sur toutes vos sociétés (même code). Ex. BASE * RATE / 100"
+        className="sm:col-span-2"
+      >
+        <Input
+          id={id("formula")}
+          name="defaultFormula"
+          defaultValue={item?.defaultFormula ?? ""}
+          placeholder="BASE * RATE / 100"
+          className="font-mono text-sm"
+        />
+      </Field>
       <Field label="Description" name="description" id={id("desc")} className="sm:col-span-3">
         <Input id={id("desc")} name="description" defaultValue={item?.description ?? ""} />
       </Field>
@@ -82,7 +97,18 @@ export default async function PayrollItemsPage() {
         <TableWrap>
           <Table>
             <thead>
-              <tr><Th>Code</Th><Th>Libellé</Th><Th>Type</Th><Th>Calcul</Th><Th>Imposable</Th><Th>CNPS</Th><Th className="text-right">Exonéré jusqu&apos;à</Th><Th>État</Th><Th /></tr>
+              <tr>
+                <Th>Code</Th>
+                <Th>Libellé</Th>
+                <Th>Type</Th>
+                <Th>Calcul</Th>
+                <Th>Formule</Th>
+                <Th>Imposable</Th>
+                <Th>CNPS</Th>
+                <Th className="text-right">Exonéré jusqu&apos;à</Th>
+                <Th>État</Th>
+                <Th />
+              </tr>
             </thead>
             <tbody>
               {items.map((i) => (
@@ -91,6 +117,9 @@ export default async function PayrollItemsPage() {
                   <Td>{i.label}{i.inKind ? <Badge tone="warning" className="ml-2">En nature</Badge> : null}</Td>
                   <Td>{ITEM_KIND[i.kind]}</Td>
                   <Td className="text-muted-foreground">{ITEM_CALC[i.calc]}</Td>
+                  <Td className="max-w-[14rem] truncate font-mono text-xs text-muted-foreground" title={i.defaultFormula ?? undefined}>
+                    {i.defaultFormula?.trim() || "—"}
+                  </Td>
                   <Td>{i.kind === "GAIN" ? (i.taxable ? "Oui" : "Non") : "—"}</Td>
                   <Td>{i.kind === "GAIN" ? (i.cnpsSubject ? "Oui" : "Non") : "—"}</Td>
                   <Td className="num">{i.exemptCeiling ? formatFcfa(i.exemptCeiling) : "—"}</Td>

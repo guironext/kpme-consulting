@@ -32,12 +32,24 @@ export function ActionForm({
     return next;
   }, null);
   const fieldErrors = state && !state.ok ? (state.fieldErrors ?? {}) : {};
+  const fieldErrorList = Object.entries(fieldErrors).flatMap(([field, messages]) =>
+    messages.map((message) => ({ field, message })),
+  );
   return (
     <FieldErrorsContext.Provider value={fieldErrors}>
       <form ref={formRef} action={formAction} className={className}>
         {state && !state.ok ? (
           <Notice tone="danger" className="mb-4">
-            {state.error}
+            <p>{state.error}</p>
+            {fieldErrorList.length > 0 ? (
+              <ul className="mt-2 list-disc space-y-1 pl-4 text-sm">
+                {fieldErrorList.map(({ field, message }) => (
+                  <li key={`${field}:${message}`}>
+                    <span className="font-medium">{field}</span> — {message}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </Notice>
         ) : null}
         {state?.ok && state.message ? (

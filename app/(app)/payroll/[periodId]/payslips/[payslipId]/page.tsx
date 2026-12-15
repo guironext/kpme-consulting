@@ -13,6 +13,7 @@ import { requirePagePermission } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { formatFcfa, formatNumber, periodLabel, toIsoDate } from "@/lib/format";
 import { LINE_SECTIONS, PAYSLIP_TYPES, PERIOD_STATUS } from "@/lib/labels";
+import { ensurePayslipFormulas, loadDefaultFormulas } from "@/lib/payroll/formula-catalog";
 import { loadRules } from "@/lib/payroll/service";
 
 /** Auth + DB reads: Instant Navigations would flag every hop under the shell. */
@@ -31,15 +32,54 @@ export default async function PayslipPage({
   const session = await requirePagePermission("payroll:read");
   const payrollBase = pathsFor(session.role).payroll;
 
-  const payslip = await db.payslip.findFirst({
+  let payslip = await db.payslip.findFirst({
     where: { id: payslipId, periodId, organizationId: session.organizationId },
     include: { lines: { orderBy: { sortOrder: "asc" } }, period: true },
   });
   if (!payslip) notFound();
 
-  const snapshot = payslip.employeeSnapshot as Record<string, string | null>;
   const canEdit =
     session.permissions.has("payroll:validate") && payslip.period.status !== "CLOSED";
+
+  // Seed formulas (catalog or BASE*RATE/100), fill Montant, persist + sync across companies.
+  if (canEdit) {
+    const formulaByCode = await loadDefaultFormulas(session.organizationId);
+    await ensurePayslipFormulas({
+      organizationId: session.organizationId,
+      payslipId: payslip.id,
+      clerkUserId: session.userId,
+      formulasByCode: formulaByCode,
+      current: {
+        gross: payslip.gross.toString(),
+        employeeContributions: payslip.employeeContributions.toString(),
+        its: payslip.its.toString(),
+        deductions: payslip.deductions.toString(),
+        employerContributions: payslip.employerContributions.toString(),
+        employerTaxes: payslip.employerTaxes.toString(),
+        netPay: payslip.netPay.toString(),
+        employerCost: payslip.employerCost.toString(),
+      },
+      lines: payslip.lines.map((l) => ({
+        id: l.id,
+        code: l.code,
+        label: l.label,
+        section: l.section,
+        base: l.base?.toString() ?? null,
+        rate: l.rate?.toString() ?? null,
+        amount: l.amount.toString(),
+        formula: l.formula,
+        note: l.note,
+        sortOrder: l.sortOrder,
+      })),
+    });
+    const refreshed = await db.payslip.findFirst({
+      where: { id: payslipId, periodId, organizationId: session.organizationId },
+      include: { lines: { orderBy: { sortOrder: "asc" } }, period: true },
+    });
+    if (refreshed) payslip = refreshed;
+  }
+
+  const snapshot = payslip.employeeSnapshot as Record<string, string | null>;
   const warnings = (payslip.warnings as Array<{ code: string; message: string }>) ?? [];
   const manuallyEdited = warnings.some((w) => w.code === "MANUAL_EDIT");
 
@@ -62,7 +102,7 @@ export default async function PayslipPage({
     base: l.base?.toString() ?? "",
     rate: l.rate?.toString() ?? "",
     amount: l.amount.toString(),
-    formula: l.formula ?? "",
+    formula: l.formula?.trim() || "",
     note: l.note ?? "",
   }));
 
@@ -127,7 +167,7 @@ export default async function PayslipPage({
           title="Détail du calcul"
           description={
             canEdit
-              ? "Ajoutez, modifiez ou supprimez des lignes. Une formule (BASE, RATE, codes) recalcule le montant. Les totaux sont mis à jour à l'enregistrement."
+              ? "Montant calculé automatiquement (formule conservée). Enregistrez pour la garder sur toutes vos sociétés."
               : "Chaque ligne conserve sa base, son taux, sa formule et son montant."
           }
         />
@@ -145,6 +185,7 @@ export default async function PayslipPage({
                   <Th>Libellé</Th>
                   <Th className="text-right">Base</Th>
                   <Th className="text-right">Taux / unité</Th>
+                  <Th>Formule</Th>
                   <Th className="text-right">Montant</Th>
                   <Th>Détail</Th>
                 </tr>
@@ -167,10 +208,11 @@ export default async function PayslipPage({
                           <Td>{l.label}</Td>
                           <Td className="num">{l.base ? formatNumber(l.base) : ""}</Td>
                           <Td className="num">{l.rate ? formatNumber(l.rate) : ""}</Td>
-                          <Td className="num font-medium">{formatFcfa(l.amount)}</Td>
-                          <Td className="text-xs text-muted-foreground">
-                            {[l.formula ? `ƒ ${l.formula}` : null, l.note].filter(Boolean).join(" · ")}
+                          <Td className="font-mono text-xs text-muted-foreground">
+                            {l.formula?.trim() || "—"}
                           </Td>
+                          <Td className="num font-medium">{formatFcfa(l.amount)}</Td>
+                          <Td className="text-xs text-muted-foreground">{l.note ?? ""}</Td>
                         </Tr>
                       ))}
                     </SectionRows>
@@ -179,12 +221,12 @@ export default async function PayslipPage({
               </tbody>
               <tfoot>
                 <tr className="bg-muted/60 font-semibold">
-                  <Td colSpan={3}>Net à payer</Td>
+                  <Td colSpan={4}>Net à payer</Td>
                   <Td className="num">{formatFcfa(payslip.netPay, true)}</Td>
                   <Td />
                 </tr>
                 <tr className="text-muted-foreground">
-                  <Td colSpan={3}>Coût total employeur</Td>
+                  <Td colSpan={4}>Coût total employeur</Td>
                   <Td className="num">{formatFcfa(payslip.employerCost, true)}</Td>
                   <Td />
                 </tr>
@@ -270,7 +312,7 @@ function SectionRows({
     <>
       <tr>
         <td
-          colSpan={5}
+          colSpan={6}
           className={`border-b border-border bg-muted/40 px-3 py-1.5 text-xs font-semibold uppercase tracking-wide ${muted ? "text-muted-foreground" : "text-primary"}`}
         >
           {title}
