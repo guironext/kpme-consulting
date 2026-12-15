@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { FileDown } from "lucide-react";
 import { calculate, type PayrollContext } from "@nova/payroll-engine";
+import { PayslipEditForm } from "@/components/payroll/payslip-edit-form";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
@@ -11,7 +12,7 @@ import { pathsFor } from "@/lib/auth/app-paths";
 import { requirePagePermission } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { formatFcfa, formatNumber, periodLabel, toIsoDate } from "@/lib/format";
-import { LINE_SECTIONS } from "@/lib/labels";
+import { LINE_SECTIONS, PAYSLIP_TYPES, PERIOD_STATUS } from "@/lib/labels";
 import { loadRules } from "@/lib/payroll/service";
 
 /** Auth + DB reads: Instant Navigations would flag every hop under the shell. */
@@ -37,6 +38,10 @@ export default async function PayslipPage({
   if (!payslip) notFound();
 
   const snapshot = payslip.employeeSnapshot as Record<string, string | null>;
+  const canEdit =
+    session.permissions.has("payroll:validate") && payslip.period.status !== "CLOSED";
+  const warnings = (payslip.warnings as Array<{ code: string; message: string }>) ?? [];
+  const manuallyEdited = warnings.some((w) => w.code === "MANUAL_EDIT");
 
   // Replay the calculation from the stored input: proves the payslip is explainable and reproducible.
   let replay: ReturnType<typeof calculate> | null = null;
@@ -48,7 +53,16 @@ export default async function PayslipPage({
     replayError = error instanceof Error ? error.message : "Rejeu impossible.";
   }
   const identical = replay ? replay.totals.netPay.toString() === payslip.netPay.toString() : false;
-  const warnings = (payslip.warnings as Array<{ code: string; message: string }>) ?? [];
+
+  const editLines = payslip.lines.map((l) => ({
+    id: l.id,
+    label: l.label,
+    section: l.section,
+    base: l.base?.toString() ?? null,
+    rate: l.rate?.toString() ?? null,
+    amount: l.amount.toString(),
+    note: l.note,
+  }));
 
   return (
     <>
@@ -57,12 +71,21 @@ export default async function PayslipPage({
         description={
           <span className="flex flex-wrap items-center gap-2">
             Bulletin {periodLabel(payslip.period.year, payslip.period.month)} · matricule {snapshot.matricule}
+            <Badge tone={payslip.type === "NORMAL" ? "primary" : payslip.type === "CONGES" ? "warning" : "success"}>
+              {PAYSLIP_TYPES[payslip.type]}
+            </Badge>
             {snapshot.position ? <Badge>{snapshot.position}</Badge> : null}
+            <Badge tone={PERIOD_STATUS[payslip.period.status].tone}>
+              {PERIOD_STATUS[payslip.period.status].label}
+            </Badge>
+            {manuallyEdited ? <Badge tone="warning">Modifié manuellement</Badge> : null}
           </span>
         }
         actions={
           <>
-            <Link href={`${payrollBase}/${periodId}`} className={buttonVariants({ variant: "outline" })}>Retour</Link>
+            <Link href={`${payrollBase}/${periodId}`} className={buttonVariants({ variant: "outline" })}>
+              Retour
+            </Link>
             {session.permissions.has("export:read") ? (
               <a href={`/api/payslips/${payslip.id}/pdf`} className={buttonVariants()}>
                 <FileDown className="size-4" aria-hidden /> PDF
@@ -73,8 +96,22 @@ export default async function PayslipPage({
       />
 
       {warnings.map((w) => (
-        <Notice key={w.code} tone="warning" className="mb-3">{w.message}</Notice>
+        <Notice key={w.code} tone="warning" className="mb-3">
+          {w.message}
+        </Notice>
       ))}
+
+      {canEdit && !manuallyEdited ? (
+        <Notice tone="info" className="mb-3">
+          Vous pouvez modifier les montants de ce bulletin. La période clôturée restera verrouillée.
+        </Notice>
+      ) : null}
+
+      {payslip.period.status === "CLOSED" ? (
+        <Notice tone="warning" className="mb-3">
+          Période clôturée : ce bulletin n&apos;est plus modifiable.
+        </Notice>
+      ) : null}
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label="Salaire brut" value={formatFcfa(payslip.gross)} hint="FCFA" />
@@ -84,70 +121,107 @@ export default async function PayslipPage({
       </div>
 
       <Card>
-        <CardHeader title="Détail du calcul" description="Chaque ligne conserve sa base, son taux et son montant." />
-        <TableWrap>
-          <Table>
-            <thead>
-              <tr><Th>Libellé</Th><Th className="text-right">Base</Th><Th className="text-right">Taux / unité</Th><Th className="text-right">Montant</Th><Th>Détail</Th></tr>
-            </thead>
-            <tbody>
-              {ORDER.map((section) => {
-                const lines = payslip.lines.filter((l) => l.section === section);
-                if (lines.length === 0) return null;
-                return (
-                  <SectionRows key={section} title={LINE_SECTIONS[section]} muted={section.startsWith("EMPLOYER")}>
-                    {lines.map((l) => (
-                      <Tr key={l.id} className={section.startsWith("EMPLOYER") ? "text-muted-foreground" : undefined}>
-                        <Td>{l.label}</Td>
-                        <Td className="num">{l.base ? formatNumber(l.base) : ""}</Td>
-                        <Td className="num">{l.rate ? formatNumber(l.rate) : ""}</Td>
-                        <Td className="num font-medium">{formatFcfa(l.amount)}</Td>
-                        <Td className="text-xs text-muted-foreground">{l.note}</Td>
-                      </Tr>
-                    ))}
-                  </SectionRows>
-                );
-              })}
-            </tbody>
-            <tfoot>
-              <tr className="bg-muted/60 font-semibold">
-                <Td colSpan={3}>Net à payer</Td>
-                <Td className="num">{formatFcfa(payslip.netPay, true)}</Td>
-                <Td />
-              </tr>
-              <tr className="text-muted-foreground">
-                <Td colSpan={3}>Coût total employeur</Td>
-                <Td className="num">{formatFcfa(payslip.employerCost, true)}</Td>
-                <Td />
-              </tr>
-            </tfoot>
-          </Table>
-        </TableWrap>
+        <CardHeader
+          title="Détail du calcul"
+          description={
+            canEdit
+              ? "Modifiez les montants puis enregistrez. Les totaux du bulletin sont recalculés."
+              : "Chaque ligne conserve sa base, son taux et son montant."
+          }
+        />
+        {canEdit ? (
+          <PayslipEditForm payslipId={payslip.id} lines={editLines} />
+        ) : (
+          <TableWrap>
+            <Table>
+              <thead>
+                <tr>
+                  <Th>Libellé</Th>
+                  <Th className="text-right">Base</Th>
+                  <Th className="text-right">Taux / unité</Th>
+                  <Th className="text-right">Montant</Th>
+                  <Th>Détail</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {ORDER.map((section) => {
+                  const lines = payslip.lines.filter((l) => l.section === section);
+                  if (lines.length === 0) return null;
+                  return (
+                    <SectionRows
+                      key={section}
+                      title={LINE_SECTIONS[section]}
+                      muted={section.startsWith("EMPLOYER")}
+                    >
+                      {lines.map((l) => (
+                        <Tr
+                          key={l.id}
+                          className={section.startsWith("EMPLOYER") ? "text-muted-foreground" : undefined}
+                        >
+                          <Td>{l.label}</Td>
+                          <Td className="num">{l.base ? formatNumber(l.base) : ""}</Td>
+                          <Td className="num">{l.rate ? formatNumber(l.rate) : ""}</Td>
+                          <Td className="num font-medium">{formatFcfa(l.amount)}</Td>
+                          <Td className="text-xs text-muted-foreground">{l.note}</Td>
+                        </Tr>
+                      ))}
+                    </SectionRows>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr className="bg-muted/60 font-semibold">
+                  <Td colSpan={3}>Net à payer</Td>
+                  <Td className="num">{formatFcfa(payslip.netPay, true)}</Td>
+                  <Td />
+                </tr>
+                <tr className="text-muted-foreground">
+                  <Td colSpan={3}>Coût total employeur</Td>
+                  <Td className="num">{formatFcfa(payslip.employerCost, true)}</Td>
+                  <Td />
+                </tr>
+              </tfoot>
+            </Table>
+          </TableWrap>
+        )}
       </Card>
 
-      {replay ? (
+      {replay && !manuallyEdited ? (
         <Card className="mt-6">
           <CardHeader
             title="Explication de l'ITS"
             description={`Assiette : ${formatFcfa(replay.totals.itsBase)} FCFA (brut imposable après abattement).`}
             action={
-              <Badge tone={identical ? "success" : "danger"}>{identical ? "Recalcul identique" : "Écart au recalcul"}</Badge>
+              <Badge tone={identical ? "success" : "danger"}>
+                {identical ? "Recalcul identique" : "Écart au recalcul"}
+              </Badge>
             }
           />
           <TableWrap>
             <Table>
-              <thead><tr><Th>Tranche</Th><Th className="text-right">Base</Th><Th className="text-right">Taux</Th><Th className="text-right">Impôt</Th></tr></thead>
+              <thead>
+                <tr>
+                  <Th>Tranche</Th>
+                  <Th className="text-right">Base</Th>
+                  <Th className="text-right">Taux</Th>
+                  <Th className="text-right">Impôt</Th>
+                </tr>
+              </thead>
               <tbody>
                 {replay.itsBreakdown.map((s, i) => (
                   <Tr key={i}>
-                    <Td>{formatFcfa(s.from)} → {s.to ? formatFcfa(s.to) : "∞"}</Td>
+                    <Td>
+                      {formatFcfa(s.from)} → {s.to ? formatFcfa(s.to) : "∞"}
+                    </Td>
                     <Td className="num">{formatFcfa(s.base)}</Td>
                     <Td className="num">{formatNumber(s.rate.mul(100))} %</Td>
                     <Td className="num">{formatFcfa(s.amount)}</Td>
                   </Tr>
                 ))}
                 <Tr>
-                  <Td colSpan={3} className="text-muted-foreground">Réduction pour charges de famille ({snapshot.taxParts} part(s))</Td>
+                  <Td colSpan={3} className="text-muted-foreground">
+                    Réduction pour charges de famille ({snapshot.taxParts} part(s))
+                  </Td>
                   <Td className="num">− {formatFcfa(replay.itsFamilyReduction)}</Td>
                 </Tr>
               </tbody>
@@ -155,22 +229,42 @@ export default async function PayslipPage({
           </TableWrap>
           {!identical ? (
             <p className="px-5 py-3 text-sm text-destructive">
-              Le recalcul avec les paramètres actuels diffère du bulletin enregistré (net {formatFcfa(replay.totals.netPay)}). Les paramètres légaux ont probablement été modifiés depuis le calcul.
+              Le recalcul avec les paramètres actuels diffère du bulletin enregistré (net{" "}
+              {formatFcfa(replay.totals.netPay)}). Les paramètres légaux ont probablement été
+              modifiés depuis le calcul.
             </p>
           ) : null}
         </Card>
+      ) : manuallyEdited ? (
+        <Notice tone="info" className="mt-6">
+          Ce bulletin a été modifié manuellement : le rejeu du moteur n&apos;est plus la référence
+          des montants affichés.
+        </Notice>
       ) : replayError ? (
-        <Notice tone="warning" className="mt-6">Rejeu du calcul indisponible : {replayError}</Notice>
+        <Notice tone="warning" className="mt-6">
+          Rejeu du calcul indisponible : {replayError}
+        </Notice>
       ) : null}
     </>
   );
 }
 
-function SectionRows({ title, muted, children }: { title: string; muted?: boolean; children: React.ReactNode }) {
+function SectionRows({
+  title,
+  muted,
+  children,
+}: {
+  title: string;
+  muted?: boolean;
+  children: React.ReactNode;
+}) {
   return (
     <>
       <tr>
-        <td colSpan={5} className={`border-b border-border bg-muted/40 px-3 py-1.5 text-xs font-semibold uppercase tracking-wide ${muted ? "text-muted-foreground" : "text-primary"}`}>
+        <td
+          colSpan={5}
+          className={`border-b border-border bg-muted/40 px-3 py-1.5 text-xs font-semibold uppercase tracking-wide ${muted ? "text-muted-foreground" : "text-primary"}`}
+        >
           {title}
         </td>
       </tr>

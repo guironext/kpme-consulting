@@ -321,7 +321,10 @@ export async function calculatePeriod(
 
   await db.$transaction(
     async (tx) => {
-      await tx.payslip.deleteMany({ where: { periodId, organizationId: orgId, sequence: 0 } });
+      // Keep CONGES / GRATIFICATION bulletins; only refresh normal payroll slips.
+      await tx.payslip.deleteMany({
+        where: { periodId, organizationId: orgId, sequence: 0, type: "NORMAL" },
+      });
       await tx.payrollAlert.deleteMany({ where: { periodId, organizationId: orgId } });
       if (payslipRows.length) await tx.payslip.createMany({ data: payslipRows });
       if (lineRows.length) await tx.payslipLine.createMany({ data: lineRows });
@@ -364,20 +367,34 @@ export async function calculatePeriod(
   };
 }
 
+export type IssuablePayslipType = "NORMAL" | "CONGES" | "GRATIFICATION";
+
+const PAYSLIP_NUMBER_SUFFIX: Record<IssuablePayslipType, string> = {
+  NORMAL: "",
+  CONGES: "-C",
+  GRATIFICATION: "-G",
+};
+
 /**
- * Creates or replaces the sequence-0 bulletin for one employee on a period,
- * without wiping the other employees' payslips.
+ * Creates or replaces the sequence-0 bulletin of a given type for one employee
+ * on a period, without wiping the other employees' (or other types') payslips.
  */
 export async function calculateEmployeePayslip(
   session: SessionLike,
   periodId: string,
   employeeId: string,
+  payslipType: IssuablePayslipType = "NORMAL",
 ): Promise<{ payslipId: string }> {
   const orgId = session.organizationId;
   const period = await db.payrollPeriod.findFirst({ where: { id: periodId, organizationId: orgId } });
   if (!period) throw new UserError("Période introuvable.");
-  if (period.status === "CLOSED" || period.status === "VALIDATED") {
-    throw new UserError("La période est validée ou clôturée : création de bulletin impossible.");
+  if (period.status === "CLOSED") {
+    throw new UserError("La période est clôturée : création de bulletin impossible.");
+  }
+  if (period.status === "VALIDATED" && payslipType === "NORMAL") {
+    throw new UserError(
+      "La période est validée : dévalidez-la pour recalculer le bulletin normal, ou créez un bulletin de congés / gratification.",
+    );
   }
 
   const { start, end } = periodBounds(period.year, period.month);
@@ -526,13 +543,23 @@ export async function calculateEmployeePayslip(
     previousNetPay: previous ? Number(previous.netPay) : null,
   });
 
+  const typeLabel =
+    payslipType === "CONGES"
+      ? "congés"
+      : payslipType === "GRATIFICATION"
+        ? "gratification"
+        : "normal";
+  const number = `${period.year}${String(period.month).padStart(2, "0")}-${employee.matricule}${PAYSLIP_NUMBER_SUFFIX[payslipType]}`;
+
   await db.$transaction(async (tx) => {
     await tx.payslip.deleteMany({
-      where: { periodId, organizationId: orgId, employeeId, sequence: 0 },
+      where: { periodId, organizationId: orgId, employeeId, type: payslipType, sequence: 0 },
     });
-    await tx.payrollAlert.deleteMany({
-      where: { periodId, organizationId: orgId, employeeId },
-    });
+    if (payslipType === "NORMAL") {
+      await tx.payrollAlert.deleteMany({
+        where: { periodId, organizationId: orgId, employeeId },
+      });
+    }
     await tx.payslip.create({
       data: {
         id: payslipId,
@@ -540,9 +567,9 @@ export async function calculateEmployeePayslip(
         periodId,
         employeeId: employee.id,
         contractId: contract.id,
-        type: "NORMAL",
+        type: payslipType,
         sequence: 0,
-        number: `${period.year}${String(period.month).padStart(2, "0")}-${employee.matricule}`,
+        number,
         employeeSnapshot: {
           matricule: employee.matricule,
           firstName: employee.firstName,
@@ -560,6 +587,7 @@ export async function calculateEmployeePayslip(
           email: employee.email,
           phone: employee.phone,
           address: employee.address,
+          payslipType,
         },
         calcInput: JSON.parse(
           JSON.stringify({ ...context, items: items.filter((i) => usedCodes.has(i.code)) }),
@@ -577,7 +605,17 @@ export async function calculateEmployeePayslip(
         employerContributions: result.totals.employerContributions.toString(),
         employerTaxes: result.totals.employerTaxes.toString(),
         employerCost: result.totals.employerCost.toString(),
-        warnings: result.warnings.map((w) => ({ code: w.code, message: w.message })),
+        warnings: [
+          ...result.warnings.map((w) => ({ code: w.code, message: w.message })),
+          ...(payslipType !== "NORMAL"
+            ? [
+                {
+                  code: "SPECIAL_BULLETIN",
+                  message: `Bulletin de ${typeLabel} : ajustez les montants si nécessaire (édition manuelle).`,
+                },
+              ]
+            : []),
+        ],
       },
     });
     if (result.lines.length) {
@@ -596,7 +634,7 @@ export async function calculateEmployeePayslip(
         })),
       });
     }
-    if (alerts.length) {
+    if (payslipType === "NORMAL" && alerts.length) {
       await tx.payrollAlert.createMany({
         data: alerts.map((a) => ({
           organizationId: orgId,
@@ -608,22 +646,27 @@ export async function calculateEmployeePayslip(
         })),
       });
     }
-    await tx.payrollPeriod.update({
-      where: { id: periodId },
-      data: {
-        status: period.status === "OPEN" ? "CALCULATED" : period.status,
-        calculatedAt: new Date(),
-        validatedAt: null,
-        validatedBy: null,
-      },
-    });
+    if (period.status === "OPEN") {
+      await tx.payrollPeriod.update({
+        where: { id: periodId },
+        data: {
+          status: "CALCULATED",
+          calculatedAt: new Date(),
+        },
+      });
+    } else if (payslipType === "NORMAL" && period.status === "CALCULATED") {
+      await tx.payrollPeriod.update({
+        where: { id: periodId },
+        data: { calculatedAt: new Date() },
+      });
+    }
     await audit(
       session,
       {
         action: "payslip.calculate",
         entity: "Payslip",
         entityId: payslipId,
-        summary: `Bulletin ${periodLabel(period.year, period.month)} pour ${label}.`,
+        summary: `Bulletin ${typeLabel} ${periodLabel(period.year, period.month)} pour ${label}.`,
       },
       tx,
     );

@@ -106,6 +106,8 @@ enum PeriodStatus {
 
 enum PayslipType {
   NORMAL
+  CONGES
+  GRATIFICATION
   RECTIFICATIVE
 }
 
@@ -632,7 +634,7 @@ model Payslip {
   contract Contract?     @relation(fields: [contractId], references: [id], onDelete: SetNull)
   lines    PayslipLine[]
 
-  @@unique([periodId, employeeId, sequence])
+  @@unique([periodId, employeeId, type, sequence])
   @@index([organizationId, periodId])
   @@index([organizationId, employeeId])
 }

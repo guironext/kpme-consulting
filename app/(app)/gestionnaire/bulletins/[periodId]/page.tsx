@@ -16,13 +16,15 @@ import { pathsFor } from "@/lib/auth/app-paths";
 import { requireRoleHome } from "@/lib/auth/role-home";
 import { db } from "@/lib/db";
 import { formatFcfa, periodLabel } from "@/lib/format";
-import { PERIOD_STATUS } from "@/lib/labels";
+import { PAYSLIP_TYPES, PERIOD_STATUS } from "@/lib/labels";
 import { periodBounds } from "@/lib/payroll/service";
 
 /** Auth + DB reads: Instant Navigations would flag every hop under the shell. */
 export const instant = false;
 
 export const metadata = { title: "Bulletins du cycle" };
+
+const CREATE_TYPES = ["NORMAL", "CONGES", "GRATIFICATION"] as const;
 
 export default async function GestionnairePeriodBulletinsPage({
   params,
@@ -43,15 +45,21 @@ export default async function GestionnairePeriodBulletinsPage({
   const { start, end } = periodBounds(period.year, period.month);
   const startDate = new Date(`${start}T00:00:00.000Z`);
   const endDate = new Date(`${end}T00:00:00.000Z`);
-  const locked = period.status === "VALIDATED" || period.status === "CLOSED";
+  const closed = period.status === "CLOSED";
+  const validated = period.status === "VALIDATED";
 
   const [payslips, employees] = await Promise.all([
     db.payslip.findMany({
-      where: { periodId, organizationId: session.organizationId, sequence: 0 },
+      where: {
+        periodId,
+        organizationId: session.organizationId,
+        sequence: 0,
+        type: { in: ["NORMAL", "CONGES", "GRATIFICATION"] },
+      },
       include: {
         employee: { select: { id: true, firstName: true, lastName: true, matricule: true } },
       },
-      orderBy: { employee: { lastName: "asc" } },
+      orderBy: [{ employee: { lastName: "asc" } }, { type: "asc" }],
     }),
     db.employee.findMany({
       where: {
@@ -72,7 +80,13 @@ export default async function GestionnairePeriodBulletinsPage({
     }),
   ]);
 
-  const withBulletin = new Set(payslips.map((p) => p.employeeId));
+  const typesByEmployee = new Map<string, string[]>();
+  for (const p of payslips) {
+    const list = typesByEmployee.get(p.employeeId) ?? [];
+    list.push(p.type);
+    typesByEmployee.set(p.employeeId, list);
+  }
+
   const sum = (f: (p: (typeof payslips)[number]) => unknown) =>
     payslips.reduce((acc, p) => acc + Number(f(p)), 0);
 
@@ -110,13 +124,15 @@ export default async function GestionnairePeriodBulletinsPage({
             <CardHeader
               title="Créer un bulletin"
               description={
-                locked
-                  ? "Période validée ou clôturée : dévalidez-la pour créer ou recalculer un bulletin."
-                  : `Uniquement les salariés de « ${session.organizationName} » avec un contrat actif sur ce cycle.`
+                closed
+                  ? "Période clôturée : aucun nouveau bulletin."
+                  : validated
+                    ? "Période validée : vous pouvez encore créer un bulletin de congés ou de gratification (pas recalculer le normal)."
+                    : `Plusieurs bulletins possibles par salarié (normal, congés, gratification) · société « ${session.organizationName} ».`
               }
             />
             <CardBody>
-              {locked ? (
+              {closed ? (
                 <p className="text-sm text-[#5b6b64]">
                   Statut actuel : {PERIOD_STATUS[period.status].label}.
                 </p>
@@ -141,10 +157,31 @@ export default async function GestionnairePeriodBulletinsPage({
                       <option value="" disabled>
                         Sélectionner un salarié de la société…
                       </option>
-                      {employees.map((e) => (
-                        <option key={e.id} value={e.id}>
-                          {e.lastName} {e.firstName} ({e.matricule})
-                          {withBulletin.has(e.id) ? " — déjà calculé" : ""}
+                      {employees.map((e) => {
+                        const types = typesByEmployee.get(e.id) ?? [];
+                        const hint =
+                          types.length > 0
+                            ? ` — ${types.map((t) => PAYSLIP_TYPES[t as keyof typeof PAYSLIP_TYPES] ?? t).join(", ")}`
+                            : "";
+                        return (
+                          <option key={e.id} value={e.id}>
+                            {e.lastName} {e.firstName} ({e.matricule})
+                            {hint}
+                          </option>
+                        );
+                      })}
+                    </Select>
+                  </Field>
+                  <Field label="Type de bulletin *" name="payslipType" className="w-56">
+                    <Select
+                      id="payslipType"
+                      name="payslipType"
+                      required
+                      defaultValue={validated ? "CONGES" : "NORMAL"}
+                    >
+                      {CREATE_TYPES.map((t) => (
+                        <option key={t} value={t} disabled={validated && t === "NORMAL"}>
+                          {PAYSLIP_TYPES[t]}
                         </option>
                       ))}
                     </Select>
@@ -160,7 +197,7 @@ export default async function GestionnairePeriodBulletinsPage({
           <Card className="border-[#e8ecea] bg-white shadow-none">
             <EmptyState
               title="Aucun bulletin sur ce cycle"
-              description="Sélectionnez un salarié ci-dessus, ou calculez toute la paie depuis le cycle."
+              description="Sélectionnez un salarié et un type ci-dessus, ou calculez toute la paie depuis le cycle."
               action={
                 <Link href={`${paths.payroll}/${periodId}`} className={buttonVariants()}>
                   Aller au cycle
@@ -178,13 +215,17 @@ export default async function GestionnairePeriodBulletinsPage({
             </div>
 
             <Card className="border-[#e8ecea] bg-white shadow-none">
-              <CardHeader title="Bulletins du cycle" description="Cliquez un salarié pour ouvrir le détail." />
+              <CardHeader
+                title="Bulletins du cycle"
+                description="Un salarié peut avoir plusieurs bulletins (normal, congés, gratification)."
+              />
               <TableWrap>
                 <Table>
                   <thead>
                     <tr>
                       <Th>Matricule</Th>
                       <Th>Salarié</Th>
+                      <Th>Type</Th>
                       <Th>N°</Th>
                       <Th className="text-right">Brut</Th>
                       <Th className="text-right">Cotis. salar.</Th>
@@ -204,6 +245,11 @@ export default async function GestionnairePeriodBulletinsPage({
                           >
                             {p.employee.lastName} {p.employee.firstName}
                           </Link>
+                        </Td>
+                        <Td>
+                          <Badge tone={p.type === "NORMAL" ? "primary" : p.type === "CONGES" ? "warning" : "success"}>
+                            {PAYSLIP_TYPES[p.type]}
+                          </Badge>
                         </Td>
                         <Td className="font-mono text-xs">{p.number}</Td>
                         <Td className="num">{formatFcfa(p.gross)}</Td>

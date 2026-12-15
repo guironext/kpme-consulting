@@ -19,6 +19,13 @@ export const CONTRACT_TYPES = {
   JOURNALIER: "Journalier",
 } as const;
 
+export const PAYSLIP_TYPES = {
+  NORMAL: "Bulletin normal",
+  CONGES: "Bulletin de congés",
+  GRATIFICATION: "Bulletin de gratification",
+  RECTIFICATIVE: "Bulletin rectificatif",
+} as const;
+
 export const EMPLOYEE_STATUS: Record<"ACTIVE" | "SUSPENDED" | "LEFT", { label: string; tone: BadgeTone }> = {
   ACTIVE: { label: "Actif", tone: "success" },
   SUSPENDED: { label: "Suspendu", tone: "warning" },

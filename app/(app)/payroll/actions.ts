@@ -10,8 +10,14 @@ import { requirePermission } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { UserError } from "@/lib/errors";
 import { periodLabel } from "@/lib/format";
-import { calculateEmployeePayslip, calculatePeriod } from "@/lib/payroll/service";
+import {
+  calculateEmployeePayslip,
+  calculatePeriod,
+  type IssuablePayslipType,
+} from "@/lib/payroll/service";
 import { formObject } from "@/lib/validation/common";
+
+const issuablePayslipType = z.enum(["NORMAL", "CONGES", "GRATIFICATION"]);
 
 async function loadPeriod(organizationId: string, periodId: string) {
   const period = await db.payrollPeriod.findFirst({ where: { id: periodId, organizationId } });
@@ -172,7 +178,7 @@ export async function calculateAction(periodId: string, _prev: ActionState, _fd:
   });
 }
 
-/** Create or replace one employee's bulletin on a period (gestionnaire bulletins page). */
+/** Create or replace one employee's bulletin of a given type on a period. */
 export async function createEmployeeBulletin(
   periodId: string,
   _prev: ActionState,
@@ -185,11 +191,13 @@ export async function createEmployeeBulletin(
     role = session.role;
     const employeeId = String(formData.get("employeeId") ?? "").trim();
     if (!employeeId) throw new UserError("Choisissez un salarié.");
+    const typeRaw = String(formData.get("payslipType") ?? "NORMAL").trim();
+    const payslipType = issuablePayslipType.parse(typeRaw) as IssuablePayslipType;
     const belongs = await db.employee.count({
       where: { id: employeeId, organizationId: session.organizationId },
     });
     if (!belongs) throw new UserError("Ce salarié n'appartient pas à la société active.");
-    const created = await calculateEmployeePayslip(session, periodId, employeeId);
+    const created = await calculateEmployeePayslip(session, periodId, employeeId, payslipType);
     payslipId = created.payslipId;
     return { message: "Bulletin créé." };
   });
@@ -249,4 +257,132 @@ export async function closePeriodAction(periodId: string, _prev: ActionState, _f
     });
     return "Période clôturée et verrouillée.";
   });
+}
+
+// ---------------------------------------------------------------------------
+// Manual payslip line edits (gestionnaire, after issue / validation)
+// ---------------------------------------------------------------------------
+
+const lineAmountSchema = z
+  .string()
+  .transform((s) => s.replace(/[\s\u00a0\u202f]/g, "").replace(",", "."))
+  .pipe(z.string().regex(/^-?\d+(\.\d{1,2})?$/, "Montant invalide."));
+
+/**
+ * Update payslip line amounts by hand and recompute header totals.
+ * Allowed while the period is OPEN / CALCULATED / VALIDATED — not CLOSED.
+ */
+export async function updatePayslipLines(
+  payslipId: string,
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const result = await runAction(async () => {
+    const session = await requirePermission("payroll:validate");
+    const orgId = session.organizationId;
+
+    const payslip = await db.payslip.findFirst({
+      where: { id: payslipId, organizationId: orgId },
+      include: { period: true, lines: true },
+    });
+    if (!payslip) throw new UserError("Bulletin introuvable.");
+    if (payslip.period.status === "CLOSED") {
+      throw new UserError("La période est clôturée : modification impossible.");
+    }
+
+    const updates: Array<{ id: string; amount: string; before: string }> = [];
+    for (const line of payslip.lines) {
+      const raw = formData.get(`amount_${line.id}`);
+      if (typeof raw !== "string") continue;
+      const amount = lineAmountSchema.parse(raw.trim());
+      const before = line.amount.toString();
+      if (amount === before) continue;
+      updates.push({ id: line.id, amount, before });
+    }
+    if (updates.length === 0) return { message: "Aucune modification." };
+
+    const updateIds = new Set(updates.map((u) => u.id));
+    for (const id of updateIds) {
+      if (!payslip.lines.some((l) => l.id === id)) {
+        throw new UserError("Ligne de bulletin invalide.");
+      }
+    }
+
+    await db.$transaction(async (tx) => {
+      for (const u of updates) {
+        await tx.payslipLine.update({
+          where: { id: u.id },
+          data: { amount: u.amount },
+        });
+      }
+
+      const lines = await tx.payslipLine.findMany({ where: { payslipId: payslip.id } });
+      const sumSection = (section: (typeof lines)[number]["section"]) =>
+        lines.filter((l) => l.section === section).reduce((acc, l) => acc + Number(l.amount), 0);
+
+      const gross = sumSection("EARNING");
+      const employeeContributions = sumSection("EMPLOYEE_CONTRIBUTION");
+      const its = sumSection("TAX");
+      const deductions = sumSection("DEDUCTION");
+      const employerContributions = sumSection("EMPLOYER_CONTRIBUTION");
+      const employerTaxes = sumSection("EMPLOYER_TAX");
+      const netPay = gross - employeeContributions - its - deductions;
+      const employerCost = gross + employerContributions + employerTaxes;
+
+      const prevWarnings = (payslip.warnings as Array<{ code: string; message: string }>) ?? [];
+      const warnings = [
+        ...prevWarnings.filter((w) => w.code !== "MANUAL_EDIT"),
+        {
+          code: "MANUAL_EDIT",
+          message:
+            "Bulletin modifié manuellement par le gestionnaire. Les montants peuvent différer du calcul moteur.",
+        },
+      ];
+
+      await tx.payslip.update({
+        where: { id: payslip.id },
+        data: {
+          gross,
+          employeeContributions,
+          its,
+          deductions,
+          employerContributions,
+          employerTaxes,
+          netPay,
+          employerCost,
+          warnings,
+        },
+      });
+
+      await audit(
+        session,
+        {
+          action: "payslip.manual_edit",
+          entity: "Payslip",
+          entityId: payslip.id,
+          summary: `Modification manuelle de ${updates.length} ligne(s) du bulletin ${payslip.number}.`,
+          before: { netPay: payslip.netPay, lines: updates.map((u) => ({ id: u.id, amount: u.before })) },
+          after: { netPay, lines: updates.map((u) => ({ id: u.id, amount: u.amount })) },
+        },
+        tx,
+      );
+    });
+
+    return { message: "Bulletin mis à jour." };
+  });
+
+  if (result?.ok) {
+    const payslip = await db.payslip.findFirst({
+      where: { id: payslipId },
+      select: { periodId: true },
+    });
+    if (payslip) {
+      refresh(payslip.periodId);
+      revalidatePath(`/payroll/${payslip.periodId}/payslips/${payslipId}`);
+      revalidatePath(`/gestionnaire/paie/${payslip.periodId}/payslips/${payslipId}`);
+      revalidatePath(`/gestionnaire/bulletins/${payslip.periodId}`);
+      revalidatePath(`/bulletins/${payslip.periodId}`);
+    }
+  }
+  return result;
 }

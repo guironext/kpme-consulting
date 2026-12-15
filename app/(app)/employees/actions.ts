@@ -448,6 +448,83 @@ export async function addContract(
   return result;
 }
 
+/**
+ * Update an existing contract in place (gestionnaire / roles with employee:write + employee:salary).
+ * Allowed after payroll period validation — past payslips are not recalculated automatically.
+ */
+export async function updateContract(
+  employeeId: string,
+  contractId: string,
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const result = await runAction(async () => {
+    const session = await requirePermission("employee:write");
+    await requirePermission("employee:salary");
+    const input = contractSchema.parse(formObject(formData));
+    await assertOwned(session.organizationId, input);
+
+    const contract = await db.contract.findFirst({
+      where: { id: contractId, employeeId, organizationId: session.organizationId },
+    });
+    if (!contract) throw new UserError("Contrat introuvable.");
+
+    if (input.endDate && input.endDate < input.startDate) {
+      throw new UserError("La date de fin précède la date de début.");
+    }
+    if (input.type === "CDD" && !input.endDate) {
+      throw new UserError("Un CDD doit avoir une date de fin.");
+    }
+
+    const before = {
+      type: contract.type,
+      startDate: contract.startDate,
+      endDate: contract.endDate,
+      trialEndDate: contract.trialEndDate,
+      positionId: contract.positionId,
+      categoryId: contract.categoryId,
+      baseSalary: contract.baseSalary,
+      weeklyHours: contract.weeklyHours,
+    };
+
+    const nextPositionId = input.positionId ? input.positionId : contract.positionId;
+    const nextCategoryId = input.categoryId ? input.categoryId : null;
+
+    await db.$transaction(async (tx) => {
+      await tx.contract.update({
+        where: { id: contract.id },
+        data: {
+          type: input.type,
+          startDate: fromIsoDate(input.startDate),
+          endDate: input.endDate ? fromIsoDate(input.endDate) : null,
+          trialEndDate: input.trialEndDate ? fromIsoDate(input.trialEndDate) : null,
+          positionId: nextPositionId,
+          categoryId: nextCategoryId,
+          baseSalary: input.baseSalary,
+          weeklyHours: input.weeklyHours,
+        },
+      });
+      await audit(
+        session,
+        {
+          action: "contract.update",
+          entity: "Contract",
+          entityId: contract.id,
+          summary: `Modification du contrat ${input.type} (début ${input.startDate}).`,
+          before,
+          after: { ...input, positionId: nextPositionId, categoryId: nextCategoryId },
+        },
+        tx,
+      );
+    });
+    return { message: "Contrat mis à jour." };
+  });
+  if (result?.ok) {
+    for (const p of employeeCachePaths(employeeId)) revalidatePath(p);
+  }
+  return result;
+}
+
 const amendmentSchema = z.object({
   contractId: z.string().min(1),
   effectiveDate: isoDate,

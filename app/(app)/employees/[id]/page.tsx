@@ -25,6 +25,7 @@ import {
   addRecurring,
   removeDependent,
   removeRecurring,
+  updateContract,
 } from "../actions";
 
 /** Auth + DB reads: Instant Navigations would flag every hop under the shell. */
@@ -168,7 +169,10 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
       {/* Contracts ----------------------------------------------------------- */}
       {canSalary ? (
         <Card className="mt-6">
-          <CardHeader title="Contrats et salaire" description="Historique complet ; chaque avenant conserve la trace des évolutions de salaire." />
+          <CardHeader
+            title="Contrats et salaire"
+            description="Le gestionnaire peut modifier un contrat à tout moment, y compris après validation d'une période de paie. Les bulletins déjà validés ne sont pas recalculés automatiquement."
+          />
           {employee.contracts.length === 0 ? (
             <EmptyState title="Aucun contrat" description="Sans contrat actif, le salarié sera signalé lors du calcul de la paie." />
           ) : (
@@ -177,6 +181,7 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
                 <thead>
                   <tr>
                     <Th>Type</Th><Th>Début</Th><Th>Fin</Th><Th>Poste</Th><Th>Catégorie</Th><Th className="text-right">Salaire de base</Th>
+                    {canWrite ? <Th className="w-28 text-right">Action</Th> : null}
                   </tr>
                 </thead>
                 <tbody>
@@ -195,15 +200,116 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
                           <Td>{c.position?.title ?? "—"}</Td>
                           <Td>{c.category ? `${c.category.code}${c.category.step}` : "—"}</Td>
                           <Td className="num font-medium">{formatFcfa(current?.baseSalary ?? c.baseSalary, true)}</Td>
+                          {canWrite ? (
+                            <Td className="text-right">
+                              <a
+                                href={`#edit-contract-${c.id}`}
+                                className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
+                              >
+                                <Pencil className="size-3.5" aria-hidden />
+                                Modifier
+                              </a>
+                            </Td>
+                          ) : null}
                         </Tr>
                         {c.amendments.map((a) => (
                           <Tr key={a.id} className="bg-muted/30 text-xs text-muted-foreground">
-                            <Td colSpan={5} className="pl-8">
+                            <Td colSpan={canWrite ? 6 : 5} className="pl-8">
                               Avenant du {formatDate(a.effectiveDate)}{a.reason ? ` — ${a.reason}` : ""}
                             </Td>
                             <Td className="num">{formatFcfa(a.baseSalary, true)}</Td>
                           </Tr>
                         ))}
+                        {canWrite ? (
+                          <Tr>
+                            <Td colSpan={7} className="bg-[#fafbfa] p-0">
+                              <details id={`edit-contract-${c.id}`} className="group border-t border-border">
+                                <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-primary">
+                                  Modifier le contrat {CONTRACT_TYPES[c.type]} du {formatDate(c.startDate)}
+                                </summary>
+                                <ActionForm
+                                  action={updateContract.bind(null, employee.id, c.id)}
+                                  className="grid gap-3 border-t border-border p-4 sm:grid-cols-2 lg:grid-cols-3"
+                                >
+                                  {c.positionId ? (
+                                    <input type="hidden" name="positionId" value={c.positionId} />
+                                  ) : null}
+                                  <Field label="Type" name="type">
+                                    <Select id={`type-${c.id}`} name="type" defaultValue={c.type}>
+                                      {Object.entries(CONTRACT_TYPES).map(([k, l]) => (
+                                        <option key={k} value={k}>
+                                          {l}
+                                        </option>
+                                      ))}
+                                    </Select>
+                                  </Field>
+                                  <Field label="Salaire de base (FCFA)" name="baseSalary">
+                                    <Input
+                                      id={`baseSalary-${c.id}`}
+                                      name="baseSalary"
+                                      inputMode="numeric"
+                                      required
+                                      defaultValue={Number(c.baseSalary)}
+                                    />
+                                  </Field>
+                                  <Field label="Début" name="startDate">
+                                    <Input
+                                      id={`startDate-${c.id}`}
+                                      name="startDate"
+                                      type="date"
+                                      required
+                                      defaultValue={toIsoDate(c.startDate)}
+                                    />
+                                  </Field>
+                                  <Field label="Fin (obligatoire pour un CDD)" name="endDate">
+                                    <Input
+                                      id={`endDate-${c.id}`}
+                                      name="endDate"
+                                      type="date"
+                                      defaultValue={c.endDate ? toIsoDate(c.endDate) : ""}
+                                    />
+                                  </Field>
+                                  <Field label="Fin de période d'essai" name="trialEndDate">
+                                    <Input
+                                      id={`trialEndDate-${c.id}`}
+                                      name="trialEndDate"
+                                      type="date"
+                                      defaultValue={c.trialEndDate ? toIsoDate(c.trialEndDate) : ""}
+                                    />
+                                  </Field>
+                                  <Field label="Catégorie / échelon" name="categoryId">
+                                    <Select
+                                      id={`categoryId-${c.id}`}
+                                      name="categoryId"
+                                      defaultValue={c.categoryId ?? ""}
+                                    >
+                                      <option value="">—</option>
+                                      {categories.map((cat) => (
+                                        <option key={cat.id} value={cat.id}>
+                                          {cat.code}
+                                          {cat.step}
+                                        </option>
+                                      ))}
+                                    </Select>
+                                  </Field>
+                                  <Field label="Heures hebdomadaires" name="weeklyHours">
+                                    <Input
+                                      id={`weeklyHours-${c.id}`}
+                                      name="weeklyHours"
+                                      inputMode="decimal"
+                                      defaultValue={Number(c.weeklyHours)}
+                                    />
+                                  </Field>
+                                  <div className="flex items-end sm:col-span-2 lg:col-span-3">
+                                    <SubmitButton pendingLabel="Enregistrement…">
+                                      Enregistrer les modifications
+                                    </SubmitButton>
+                                  </div>
+                                </ActionForm>
+                              </details>
+                            </Td>
+                          </Tr>
+                        ) : null}
                       </Fragment>
                     );
                   })}

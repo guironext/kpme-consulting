@@ -11,7 +11,7 @@ import { pathsFor } from "@/lib/auth/app-paths";
 import { requirePagePermission } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { formatDateTime, formatFcfa, periodLabel } from "@/lib/format";
-import { PERIOD_STATUS } from "@/lib/labels";
+import { PAYSLIP_TYPES, PERIOD_STATUS } from "@/lib/labels";
 import { calculateAction, closePeriodAction, reopenPeriodAction, validatePeriodAction } from "../actions";
 
 /** Auth + DB reads: Instant Navigations would flag every hop under the shell. */
@@ -32,7 +32,7 @@ export default async function PeriodPage({ params }: { params: Promise<{ periodI
     db.payslip.findMany({
       where: { periodId, organizationId: session.organizationId, sequence: 0 },
       include: { employee: { select: { id: true, firstName: true, lastName: true, matricule: true } } },
-      orderBy: { employee: { lastName: "asc" } },
+      orderBy: [{ employee: { lastName: "asc" } }, { type: "asc" }],
     }),
     db.payrollAlert.findMany({ where: { periodId, organizationId: session.organizationId }, orderBy: [{ severity: "asc" }, { createdAt: "asc" }] }),
     db.payrollVariable.count({ where: { periodId, organizationId: session.organizationId } }),
@@ -152,8 +152,14 @@ export default async function PeriodPage({ params }: { params: Promise<{ periodI
               <Table>
                 <thead>
                   <tr>
-                    <Th>Salarié</Th><Th className="text-right">Brut</Th><Th className="text-right">Cotis. salar.</Th>
-                    <Th className="text-right">ITS</Th><Th className="text-right">Retenues</Th><Th className="text-right">Net à payer</Th><Th />
+                    <Th>Salarié</Th>
+                    <Th>Type</Th>
+                    <Th className="text-right">Brut</Th>
+                    <Th className="text-right">Cotis. salar.</Th>
+                    <Th className="text-right">ITS</Th>
+                    <Th className="text-right">Retenues</Th>
+                    <Th className="text-right">Net à payer</Th>
+                    <Th />
                   </tr>
                 </thead>
                 <tbody>
@@ -164,6 +170,11 @@ export default async function PeriodPage({ params }: { params: Promise<{ periodI
                           {p.employee.lastName} {p.employee.firstName}
                         </Link>
                         <span className="ml-2 font-mono text-xs text-muted-foreground">{p.employee.matricule}</span>
+                      </Td>
+                      <Td>
+                        <Badge tone={p.type === "NORMAL" ? "primary" : p.type === "CONGES" ? "warning" : "success"}>
+                          {PAYSLIP_TYPES[p.type]}
+                        </Badge>
                       </Td>
                       <Td className="num">{formatFcfa(p.gross)}</Td>
                       <Td className="num">{formatFcfa(p.employeeContributions)}</Td>
