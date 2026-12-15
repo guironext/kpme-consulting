@@ -58,7 +58,7 @@ export default async function MembersPage() {
     <>
       <PageHeader
         title="Utilisateurs et rôles"
-        description="Validez les demandes d'accès envoyées depuis /onboarding, ou invitez un collaborateur par e-mail avec un rôle."
+        description={`Accès et invitations pour « ${session.organizationName} ». Chaque société gère ses propres utilisateurs.`}
       />
 
       <Card className="mb-8">

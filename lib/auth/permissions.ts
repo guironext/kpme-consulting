@@ -17,7 +17,7 @@ export const ROLE_LABELS: Record<RoleName, string> = {
 export const ROLE_DESCRIPTIONS: Record<RoleName, string> = {
   ADMIN: "Accès complet : paramètres, utilisateurs, invitations, clôture de la paie, audit.",
   PAYROLL_MANAGER:
-    "Saisit les variables, calcule et valide la paie, édite les bulletins et les états ; clôture la paie et consulte l'audit ; gère le dossier du personnel (fiches, contrats, avenants, imports et exports) ; consulte les fiches de son équipe et ses propres bulletins.",
+    "Saisit les variables, calcule et valide la paie, édite les bulletins et les états ; clôture la paie et consulte l'audit ; gère les paramètres et les utilisateurs de ses sociétés ; gère le dossier du personnel (fiches, contrats, avenants, imports et exports) ; consulte les fiches de son équipe et ses propres bulletins.",
   HR_MANAGER: "Gère le dossier du personnel : fiches, contrats, avenants, imports et exports.",
   MANAGER: "Consulte les fiches de son équipe et ses propres bulletins.",
   EMPLOYEE: "Consulte ses propres bulletins de paie.",
@@ -27,6 +27,7 @@ export const ROLE_DESCRIPTIONS: Record<RoleName, string> = {
 export const PAYROLL_MANAGER_ABILITIES = [
   "Saisit les variables, calcule et valide la paie, édite les bulletins et les états.",
   "Clôture de la paie, audit.",
+  "Gère les paramètres et les utilisateurs de ses sociétés.",
   "Gère le dossier du personnel : fiches, contrats, avenants, imports et exports.",
   "Consulte les fiches de son équipe et ses propres bulletins.",
 ] as const;
@@ -62,6 +63,7 @@ const MAP: Record<RoleName, readonly Permission[]> = {
     "org:read",
     "settings:read",
     "settings:write",
+    "members:manage",
     "audit:read",
     "employee:read",
     "employee:read:team",

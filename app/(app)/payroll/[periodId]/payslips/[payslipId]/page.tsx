@@ -56,12 +56,14 @@ export default async function PayslipPage({
 
   const editLines = payslip.lines.map((l) => ({
     id: l.id,
+    code: l.code,
     label: l.label,
     section: l.section,
-    base: l.base?.toString() ?? null,
-    rate: l.rate?.toString() ?? null,
+    base: l.base?.toString() ?? "",
+    rate: l.rate?.toString() ?? "",
     amount: l.amount.toString(),
-    note: l.note,
+    formula: l.formula ?? "",
+    note: l.note ?? "",
   }));
 
   return (
@@ -125,12 +127,16 @@ export default async function PayslipPage({
           title="Détail du calcul"
           description={
             canEdit
-              ? "Modifiez les montants puis enregistrez. Les totaux du bulletin sont recalculés."
-              : "Chaque ligne conserve sa base, son taux et son montant."
+              ? "Ajoutez, modifiez ou supprimez des lignes. Une formule (BASE, RATE, codes) recalcule le montant. Les totaux sont mis à jour à l'enregistrement."
+              : "Chaque ligne conserve sa base, son taux, sa formule et son montant."
           }
         />
         {canEdit ? (
-          <PayslipEditForm payslipId={payslip.id} lines={editLines} />
+          <PayslipEditForm
+            key={`${payslip.id}-${payslip.lines.map((l) => `${l.id}:${l.amount}`).join("|")}`}
+            payslipId={payslip.id}
+            lines={editLines}
+          />
         ) : (
           <TableWrap>
             <Table>
@@ -162,7 +168,9 @@ export default async function PayslipPage({
                           <Td className="num">{l.base ? formatNumber(l.base) : ""}</Td>
                           <Td className="num">{l.rate ? formatNumber(l.rate) : ""}</Td>
                           <Td className="num font-medium">{formatFcfa(l.amount)}</Td>
-                          <Td className="text-xs text-muted-foreground">{l.note}</Td>
+                          <Td className="text-xs text-muted-foreground">
+                            {[l.formula ? `ƒ ${l.formula}` : null, l.note].filter(Boolean).join(" · ")}
+                          </Td>
                         </Tr>
                       ))}
                     </SectionRows>

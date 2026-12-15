@@ -73,6 +73,16 @@ const companySchema = z.object({
     .refine((s) => s === undefined || (Number(s) >= 0 && Number(s) <= 10), "Entre 0 et 10 %."),
 });
 
+/** Only update columns whose inputs were present in the submitted form (avoids wiping other tabs / partial forms). */
+function patchText(
+  formData: FormData,
+  key: string,
+  value: string | undefined,
+): Record<string, string | null> {
+  if (!formData.has(key)) return {};
+  return { [key]: value ?? null };
+}
+
 export async function updateCompany(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const result = await runAction(async () => {
     const session = await requirePermission("settings:write");
@@ -82,7 +92,11 @@ export async function updateCompany(_prev: ActionState, formData: FormData): Pro
     const before = await db.organization.findUniqueOrThrow({
       where: { id: session.organizationId },
     });
-    const displayName = cleanCompanyName(input.name || input.sigle || input.legalName || before.name);
+
+    const nameTouched = formData.has("name") || formData.has("sigle") || formData.has("legalName");
+    const displayName = nameTouched
+      ? cleanCompanyName(input.name || input.sigle || input.legalName || before.name)
+      : before.name;
     if (!displayName) throw new UserError("Indiquez au moins la raison sociale ou le sigle.");
     const nameKey = companyKey(displayName);
     // The normalized name is how newcomers find this company at onboarding: it must stay in sync and unique.
@@ -90,56 +104,59 @@ export async function updateCompany(_prev: ActionState, formData: FormData): Pro
       const taken = await db.organization.findUnique({ where: { nameKey }, select: { id: true } });
       if (taken && taken.id !== session.organizationId) throw new UserError("Une autre compagnie porte déjà ce nom.");
     }
+
+    const data: Prisma.OrganizationUpdateInput = {
+      ...(nameTouched ? { name: displayName, nameKey } : {}),
+      ...patchText(formData, "legalName", input.legalName),
+      ...patchText(formData, "sigle", input.sigle),
+      ...patchText(formData, "formeJuridique", input.formeJuridique),
+      ...patchText(formData, "activite", input.activite),
+      ...(formData.has("effectif")
+        ? { effectif: input.effectif ? Number(input.effectif) : null }
+        : {}),
+      ...patchText(formData, "capital", input.capital),
+      ...patchText(formData, "sirenNgi", input.sirenNgi),
+      ...patchText(formData, "rccm", input.rccm),
+      ...patchText(formData, "cnpsNumber", input.cnpsNumber),
+      ...patchText(formData, "codeEtablissement", input.codeEtablissement),
+      ...patchText(formData, "codeActivite", input.codeActivite),
+      ...patchText(formData, "banque", input.banque),
+      ...patchText(formData, "agence", input.agence),
+      ...patchText(formData, "compte", input.compte),
+      ...patchText(formData, "etablissementPrincipal", input.etablissementPrincipal),
+      ...patchText(formData, "apeNaf", input.apeNaf),
+      ...patchText(formData, "codeNaf2008", input.codeNaf2008),
+      ...patchText(formData, "adressePostale", input.adressePostale),
+      ...patchText(formData, "address", input.address),
+      ...patchText(formData, "city", input.city),
+      ...patchText(formData, "codePostal", input.codePostal),
+      ...patchText(formData, "codeInsee", input.codeInsee),
+      ...patchText(formData, "pays", input.pays),
+      ...patchText(formData, "email", input.email),
+      ...patchText(formData, "phone", input.phone),
+      ...patchText(formData, "tel2", input.tel2),
+      ...patchText(formData, "confidentialite", input.confidentialite),
+      ...patchText(formData, "taxId", input.taxId),
+      ...patchText(formData, "taxRegime", input.taxRegime),
+      ...(formData.has("workAccidentRate")
+        ? {
+            workAccidentRate: input.workAccidentRate
+              ? String(Number(input.workAccidentRate) / 100)
+              : null,
+          }
+        : {}),
+      ...(logo
+        ? { logoMimeType: logo.mimeType, logoBytes: new Uint8Array(logo.bytes) }
+        : removeLogo
+          ? { logoMimeType: null, logoBytes: null }
+          : {}),
+    };
+
     try {
       await db.$transaction(async (tx) => {
         await tx.organization.update({
           where: { id: session.organizationId },
-          data: {
-            name: displayName,
-            nameKey,
-            legalName: input.legalName ?? null,
-            sigle: input.sigle ?? null,
-            formeJuridique: input.formeJuridique ?? null,
-            activite: input.activite ?? null,
-            effectif: input.effectif ? Number(input.effectif) : null,
-            capital: input.capital ?? null,
-            sirenNgi: input.sirenNgi ?? null,
-            rccm: input.rccm ?? null,
-            cnpsNumber: input.cnpsNumber ?? null,
-            codeEtablissement: input.codeEtablissement ?? null,
-            codeActivite: input.codeActivite ?? null,
-            banque: input.banque ?? null,
-            agence: input.agence ?? null,
-            compte: input.compte ?? null,
-            etablissementPrincipal: input.etablissementPrincipal ?? null,
-            apeNaf: input.apeNaf ?? null,
-            codeNaf2008: input.codeNaf2008 ?? null,
-            adressePostale: input.adressePostale ?? null,
-            address: input.address ?? null,
-            city: input.city ?? null,
-            codePostal: input.codePostal ?? null,
-            codeInsee: input.codeInsee ?? null,
-            pays: input.pays ?? null,
-            email: input.email ?? null,
-            phone: input.phone ?? null,
-            tel2: input.tel2 ?? null,
-            confidentialite: input.confidentialite ?? null,
-            ...(logo
-              ? { logoMimeType: logo.mimeType, logoBytes: new Uint8Array(logo.bytes) }
-              : removeLogo
-                ? { logoMimeType: null, logoBytes: null }
-                : {}),
-            // Legacy admin-settings fields: only touch when the form actually sent them.
-            ...(formData.has("taxId") ? { taxId: input.taxId ?? null } : {}),
-            ...(formData.has("taxRegime") ? { taxRegime: input.taxRegime ?? null } : {}),
-            ...(formData.has("workAccidentRate")
-              ? {
-                  workAccidentRate: input.workAccidentRate
-                    ? String(Number(input.workAccidentRate) / 100)
-                    : null,
-                }
-              : {}),
-          },
+          data,
         });
         const { logoBytes: _logoBytes, ...beforeSafe } = before;
         await audit(

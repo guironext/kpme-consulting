@@ -76,7 +76,7 @@ export default async function PayrollItemsPage() {
     <>
       <PageHeader
         title="Plan de paie"
-        description="Rubriques de gains et de retenues. Les cotisations CNPS, CMU et l'ITS sont calculées par le moteur à partir des paramètres légaux."
+        description={`Rubriques de gains et de retenues pour « ${session.organizationName} ». Les cotisations CNPS, CMU et l'ITS viennent des paramètres légaux.`}
       />
       <Card>
         <TableWrap>

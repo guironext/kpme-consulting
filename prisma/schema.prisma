@@ -650,6 +650,8 @@ model PayslipLine {
   base           Decimal?    @db.Decimal(16, 4)
   rate           Decimal?    @db.Decimal(16, 6)
   amount         Decimal     @db.Decimal(16, 2)
+  /// Optional arithmetic formula (BASE, RATE, and other line codes). When set, amount is derived from it.
+  formula        String?
   note           String?
   sortOrder      Int
   payslip        Payslip     @relation(fields: [payslipId], references: [id], onDelete: Cascade)

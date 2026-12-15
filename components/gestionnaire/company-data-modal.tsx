@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Building2, ImagePlus, Landmark, MapPinned, Phone, Scale } from "lucide-react";
+import { useState } from "react";
+import { Building2, Landmark, MapPinned, Phone, Scale } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { updateCompany } from "@/app/(app)/settings/actions";
 import { ActionForm } from "@/components/ui/action-form";
 import { buttonVariants, Button } from "@/components/ui/button";
+import { CompanyLogoField } from "@/components/settings/company-logo-field";
 import { Field } from "@/components/ui/field";
 import { Input, Textarea } from "@/components/ui/form";
 import { Modal } from "@/components/ui/modal";
@@ -17,79 +18,6 @@ export type { CompanyFormValues };
 
 const fieldControl =
   "h-11 rounded-xl border-[#dde3e0] bg-white shadow-none transition-[border-color,box-shadow] placeholder:text-[#9aaba3] hover:border-[#c5d0cb] focus-visible:border-[#0b6b4f] focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-[#0b6b4f]/25";
-
-function LogoField({ hasLogo, logoVersion }: { hasLogo: boolean; logoVersion: string }) {
-  const [preview, setPreview] = useState<string | null>(null);
-  const [remove, setRemove] = useState(false);
-
-  useEffect(() => {
-    return () => {
-      if (preview) URL.revokeObjectURL(preview);
-    };
-  }, [preview]);
-
-  const shown = !remove && (preview || (hasLogo ? `/api/organization/logo?v=${encodeURIComponent(logoVersion)}` : null));
-
-  return (
-    <Field
-      label="Logo de la société"
-      name="logo"
-      hint="PNG, JPEG ou WebP — 1 Mo max. Affiché sur la fiche et les documents."
-      className="sm:col-span-2"
-    >
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-        <div className="grid size-20 shrink-0 place-items-center overflow-hidden rounded-2xl border border-[#dde3e0] bg-[#f7faf8]">
-          {shown ? (
-            // eslint-disable-next-line @next/next/no-img-element -- dynamic blob / API logo URL
-            <img src={shown} alt="Logo de la société" className="size-full object-contain p-1.5" />
-          ) : (
-            <ImagePlus className="size-6 text-[#8fa89f]" aria-hidden />
-          )}
-        </div>
-        <div className="min-w-0 flex-1 space-y-2">
-          <Input
-            id="logo"
-            name="logo"
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            className={cn(fieldControl, "cursor-pointer py-2 file:mr-3 file:rounded-lg file:border-0 file:bg-[#e3f2ec] file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-[#0b6b4f]")}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              setRemove(false);
-              setPreview((prev) => {
-                if (prev) URL.revokeObjectURL(prev);
-                return file ? URL.createObjectURL(file) : null;
-              });
-            }}
-          />
-          {hasLogo || preview ? (
-            <label className="inline-flex items-center gap-2 text-sm text-[#5b6b64]">
-              <input
-                type="checkbox"
-                name="removeLogo"
-                value="1"
-                checked={remove}
-                onChange={(e) => {
-                  setRemove(e.target.checked);
-                  if (e.target.checked) {
-                    setPreview((prev) => {
-                      if (prev) URL.revokeObjectURL(prev);
-                      return null;
-                    });
-                    const input = document.getElementById("logo") as HTMLInputElement | null;
-                    if (input) input.value = "";
-                  }
-                }}
-                className="size-4 rounded border-[#c5d0cb] text-[#0b6b4f] focus:ring-[#0b6b4f]"
-              />
-              Supprimer le logo actuel
-            </label>
-          ) : null}
-        </div>
-      </div>
-    </Field>
-  );
-}
 
 const TABS = [
   { id: "identite", label: "Identité", icon: Building2 },
@@ -181,7 +109,7 @@ export function CompanyDataButton({
 
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6 sm:py-6">
             <Fields hidden={tab !== "identite"}>
-              <LogoField hasLogo={company.hasLogo} logoVersion={company.logoVersion} />
+              <CompanyLogoField hasLogo={company.hasLogo} logoVersion={company.logoVersion} />
               <Field label="Raison sociale *" name="legalName" className="sm:col-span-2">
                 <Input
                   id="legalName"

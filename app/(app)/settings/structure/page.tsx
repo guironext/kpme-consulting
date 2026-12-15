@@ -84,7 +84,7 @@ export default async function StructurePage() {
     <>
       <PageHeader
         title="Structure"
-        description="Établissements, services, postes et grille de catégories de la convention collective."
+        description={`Établissements, services, postes et catégories de « ${session.organizationName} ».`}
       />
       <div className="grid gap-6 lg:grid-cols-2">
         <Block

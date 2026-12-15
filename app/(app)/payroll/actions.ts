@@ -15,6 +15,12 @@ import {
   calculatePeriod,
   type IssuablePayslipType,
 } from "@/lib/payroll/service";
+import {
+  evaluateLineFormula,
+  FormulaError,
+  moneyString,
+  parseDecimalInput,
+} from "@/lib/payroll/line-formula";
 import { formObject } from "@/lib/validation/common";
 
 const issuablePayslipType = z.enum(["NORMAL", "CONGES", "GRATIFICATION"]);
@@ -263,13 +269,39 @@ export async function closePeriodAction(periodId: string, _prev: ActionState, _f
 // Manual payslip line edits (gestionnaire, after issue / validation)
 // ---------------------------------------------------------------------------
 
-const lineAmountSchema = z
-  .string()
-  .transform((s) => s.replace(/[\s\u00a0\u202f]/g, "").replace(",", "."))
-  .pipe(z.string().regex(/^-?\d+(\.\d{1,2})?$/, "Montant invalide."));
+const LINE_SECTIONS_ENUM = z.enum([
+  "EARNING",
+  "EMPLOYEE_CONTRIBUTION",
+  "TAX",
+  "DEDUCTION",
+  "EMPLOYER_CONTRIBUTION",
+  "EMPLOYER_TAX",
+]);
+
+const editableLineSchema = z.object({
+  id: z.string().min(1),
+  code: z
+    .string()
+    .trim()
+    .min(1, "Code requis.")
+    .max(40)
+    .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "Code : lettres, chiffres et _ (sans espace)."),
+  label: z.string().trim().min(1, "Libellé requis.").max(200),
+  section: LINE_SECTIONS_ENUM,
+  base: z.string().optional(),
+  rate: z.string().optional(),
+  amount: z.string().optional(),
+  formula: z.string().optional(),
+  note: z.string().optional(),
+  deleted: z.boolean().optional(),
+});
+
+const editablePayloadSchema = z.object({
+  lines: z.array(editableLineSchema).min(1, "Au moins une ligne est requise."),
+});
 
 /**
- * Update payslip line amounts by hand and recompute header totals.
+ * Replace / update / delete payslip lines, evaluate formulas, recompute totals.
  * Allowed while the period is OPEN / CALCULATED / VALIDATED — not CLOSED.
  */
 export async function updatePayslipLines(
@@ -290,30 +322,160 @@ export async function updatePayslipLines(
       throw new UserError("La période est clôturée : modification impossible.");
     }
 
-    const updates: Array<{ id: string; amount: string; before: string }> = [];
-    for (const line of payslip.lines) {
-      const raw = formData.get(`amount_${line.id}`);
-      if (typeof raw !== "string") continue;
-      const amount = lineAmountSchema.parse(raw.trim());
-      const before = line.amount.toString();
-      if (amount === before) continue;
-      updates.push({ id: line.id, amount, before });
+    const rawPayload = formData.get("payload");
+    if (typeof rawPayload !== "string" || !rawPayload.trim()) {
+      throw new UserError("Données de bulletin manquantes.");
     }
-    if (updates.length === 0) return { message: "Aucune modification." };
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(rawPayload);
+    } catch {
+      throw new UserError("Données de bulletin invalides.");
+    }
+    const payload = editablePayloadSchema.parse(parsedJson);
+    const active = payload.lines.filter((l) => !l.deleted);
+    if (active.length === 0) throw new UserError("Conservez au moins une ligne sur le bulletin.");
 
-    const updateIds = new Set(updates.map((u) => u.id));
-    for (const id of updateIds) {
-      if (!payslip.lines.some((l) => l.id === id)) {
+    const codes = active.map((l) => l.code.toUpperCase());
+    if (new Set(codes).size !== codes.length) {
+      throw new UserError("Chaque code de ligne doit être unique sur le bulletin.");
+    }
+
+    const existingById = new Map(payslip.lines.map((l) => [l.id, l]));
+    for (const line of active) {
+      if (!line.id.startsWith("new:") && !existingById.has(line.id)) {
         throw new UserError("Ligne de bulletin invalide.");
       }
     }
 
+    // Resolve amounts: formula wins when present; variables can reference other line codes.
+    type Resolved = {
+      id: string;
+      isNew: boolean;
+      code: string;
+      label: string;
+      section: z.infer<typeof LINE_SECTIONS_ENUM>;
+      base: string | null;
+      rate: string | null;
+      amount: string;
+      formula: string | null;
+      note: string | null;
+      sortOrder: number;
+    };
+
+    const resolved: Resolved[] = active.map((line, index) => {
+      const base = parseDecimalInput(line.base ?? "");
+      const rate = parseDecimalInput(line.rate ?? "");
+      const formula = (line.formula ?? "").trim() || null;
+      let amount: number | null = parseDecimalInput(line.amount ?? "");
+
+      if (formula) {
+        try {
+          // First pass: BASE / RATE only (cross-line refs filled in second pass).
+          amount = evaluateLineFormula(formula, {
+            BASE: base ?? 0,
+            RATE: rate ?? 0,
+          });
+        } catch (error) {
+          if (error instanceof FormulaError && /Variable inconnue/i.test(error.message)) {
+            // Defer cross-line evaluation.
+            amount = null;
+          } else if (error instanceof FormulaError) {
+            throw new UserError(`${line.label || line.code} : ${error.message}`);
+          } else {
+            throw error;
+          }
+        }
+      }
+
+      if (amount === null) {
+        throw new UserError(`${line.label || line.code} : indiquez un montant ou une formule.`);
+      }
+
+      return {
+        id: line.id,
+        isNew: line.id.startsWith("new:"),
+        code: line.code.trim().toUpperCase(),
+        label: line.label.trim(),
+        section: line.section,
+        base: base === null ? null : String(base),
+        rate: rate === null ? null : String(rate),
+        amount: moneyString(amount),
+        formula,
+        note: (line.note ?? "").trim() || null,
+        sortOrder: index + 1,
+      };
+    });
+
+    // Second pass for formulas that reference other line codes.
+    const amountByCode: Record<string, number> = {};
+    for (const r of resolved) amountByCode[r.code] = Number(r.amount);
+
+    for (let pass = 0; pass < resolved.length; pass++) {
+      let changed = false;
+      for (const r of resolved) {
+        if (!r.formula) continue;
+        const base = r.base === null ? 0 : Number(r.base);
+        const rate = r.rate === null ? 0 : Number(r.rate);
+        try {
+          const next = evaluateLineFormula(r.formula, {
+            BASE: base,
+            RATE: rate,
+            ...amountByCode,
+          });
+          const asStr = moneyString(next);
+          if (asStr !== r.amount) {
+            r.amount = asStr;
+            amountByCode[r.code] = next;
+            changed = true;
+          }
+        } catch (error) {
+          if (error instanceof FormulaError) {
+            throw new UserError(`${r.label} : ${error.message}`);
+          }
+          throw error;
+        }
+      }
+      if (!changed) break;
+    }
+
+    const deletedIds = payslip.lines
+      .filter((l) => !resolved.some((r) => r.id === l.id))
+      .map((l) => l.id);
+
     await db.$transaction(async (tx) => {
-      for (const u of updates) {
-        await tx.payslipLine.update({
-          where: { id: u.id },
-          data: { amount: u.amount },
+      if (deletedIds.length) {
+        await tx.payslipLine.deleteMany({
+          where: { payslipId: payslip.id, organizationId: orgId, id: { in: deletedIds } },
         });
+      }
+
+      for (const r of resolved) {
+        const data = {
+          code: r.code,
+          label: r.label,
+          section: r.section,
+          base: r.base,
+          rate: r.rate,
+          amount: r.amount,
+          formula: r.formula,
+          note: r.note,
+          sortOrder: r.sortOrder,
+        };
+        if (r.isNew) {
+          await tx.payslipLine.create({
+            data: {
+              organizationId: orgId,
+              payslipId: payslip.id,
+              ...data,
+            },
+          });
+        } else {
+          await tx.payslipLine.update({
+            where: { id: r.id },
+            data,
+          });
+        }
       }
 
       const lines = await tx.payslipLine.findMany({ where: { payslipId: payslip.id } });
@@ -335,7 +497,7 @@ export async function updatePayslipLines(
         {
           code: "MANUAL_EDIT",
           message:
-            "Bulletin modifié manuellement par le gestionnaire. Les montants peuvent différer du calcul moteur.",
+            "Bulletin modifié manuellement par le gestionnaire (lignes ajoutées, modifiées ou supprimées).",
         },
       ];
 
@@ -360,9 +522,16 @@ export async function updatePayslipLines(
           action: "payslip.manual_edit",
           entity: "Payslip",
           entityId: payslip.id,
-          summary: `Modification manuelle de ${updates.length} ligne(s) du bulletin ${payslip.number}.`,
-          before: { netPay: payslip.netPay, lines: updates.map((u) => ({ id: u.id, amount: u.before })) },
-          after: { netPay, lines: updates.map((u) => ({ id: u.id, amount: u.amount })) },
+          summary: `Édition manuelle du bulletin ${payslip.number} : ${resolved.length} ligne(s), ${deletedIds.length} suppression(s).`,
+          before: {
+            netPay: payslip.netPay,
+            lineCount: payslip.lines.length,
+          },
+          after: {
+            netPay,
+            lineCount: resolved.length,
+            deleted: deletedIds.length,
+          },
         },
         tx,
       );

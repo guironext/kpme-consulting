@@ -112,6 +112,9 @@ export async function loadPayslipsForPdf(where: Prisma.PayslipWhereInput, organi
         ? "par Virement"
         : "par Espèces";
 
+    const monthHours = "173.33";
+    const monthsCount = ytd.length || 1;
+
     return toPdfData(p, {
       name: org.name,
       legalName: org.legalName,
@@ -129,15 +132,22 @@ export async function loadPayslipsForPdf(where: Prisma.PayslipWhereInput, organi
       email: snapshot.email ?? live?.email ?? null,
       phone: snapshot.phone ?? live?.phone ?? null,
       address: snapshot.address ?? live?.address ?? null,
+      monthlyHours: snapshot.monthlyHours ?? "173,33",
     }, bounds, paymentLabel, {
       periodGross: p.gross.toString(),
       periodEmployeeCharges: String(periodEmployeeCharges),
       periodEmployerCharges: String(periodEmployerCharges),
       periodNetTaxable: p.netTaxable.toString(),
+      periodBenefitsInKind: "0",
+      periodHours: monthHours,
+      periodOvertimeHours: "0",
       yearGross: String(sum((r) => r.gross)),
       yearEmployeeCharges: String(yearEmployeeCharges),
       yearEmployerCharges: String(yearEmployerCharges),
       yearNetTaxable: String(sum((r) => r.netTaxable)),
+      yearBenefitsInKind: "0",
+      yearHours: String(Number(monthHours) * monthsCount),
+      yearOvertimeHours: "0",
     }, leave
       ? {
           taken: leave.taken.toString(),

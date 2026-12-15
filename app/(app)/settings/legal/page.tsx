@@ -58,7 +58,7 @@ export default async function LegalPage() {
     <>
       <PageHeader
         title="Paramètres légaux"
-        description="Taux, plafonds et barèmes versionnés par date d'effet. Une paie utilise les valeurs en vigueur à la fin de sa période : modifier un paramètre n'altère jamais le passé."
+        description={`Taux et barèmes versionnés pour « ${session.organizationName} ». Une paie utilise les valeurs en vigueur à la fin de sa période.`}
       />
       <Notice tone="warning" title="À valider par un expert paie" className="mb-6">
         Les valeurs d&apos;initialisation sont indicatives. Vérifiez-les auprès des sources officielles (CNPS, DGI, Code du travail, convention collective) avant d&apos;établir de vrais bulletins. Pour changer une valeur, ajoutez une nouvelle version avec sa date d&apos;effet.
