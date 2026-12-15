@@ -1,0 +1,340 @@
+"use client";
+
+import { useState } from "react";
+import { Pencil } from "lucide-react";
+import {
+  createItem,
+  toggleItem,
+  updateItem,
+  updateItemCode,
+  updateItemLabel,
+} from "@/app/(app)/settings/actions";
+import { ActionForm } from "@/components/ui/action-form";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardBody, CardHeader } from "@/components/ui/card";
+import { Field } from "@/components/ui/field";
+import { Input, Select } from "@/components/ui/form";
+import { SubmitButton } from "@/components/ui/submit-button";
+import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
+import { formatFcfa } from "@/lib/format";
+import { ITEM_CALC, ITEM_KIND } from "@/lib/labels";
+
+export type EditablePayrollItem = {
+  id: string;
+  code: string;
+  label: string;
+  description: string | null;
+  kind: "GAIN" | "DEDUCTION";
+  calc: "AMOUNT" | "OVERTIME" | "ABSENCE_DAYS" | "RATE_OF_BASE";
+  taxable: boolean;
+  cnpsSubject: boolean;
+  inKind: boolean;
+  exemptCeiling: string | null;
+  defaultRate: string | null;
+  defaultFormula: string | null;
+  overtimeCoefficient: string | null;
+  sortOrder: number;
+  active: boolean;
+};
+
+function ItemFields({
+  item,
+  idPrefix,
+  allowCodeEdit,
+}: {
+  item?: EditablePayrollItem;
+  idPrefix: string;
+  allowCodeEdit: boolean;
+}) {
+  const id = (n: string) => `${idPrefix}-${n}`;
+  return (
+    <div className="grid gap-3 sm:grid-cols-3">
+      <Field
+        label="Code *"
+        name="code"
+        id={id("code")}
+        hint={allowCodeEdit ? "Lettres, chiffres ou _ (ex. 1000)" : undefined}
+      >
+        <Input
+          id={id("code")}
+          name="code"
+          defaultValue={item?.code}
+          required
+          maxLength={30}
+          className="font-mono uppercase"
+        />
+      </Field>
+      <Field label="Libellé *" name="label" id={id("label")} className="sm:col-span-2">
+        <Input id={id("label")} name="label" defaultValue={item?.label} required />
+      </Field>
+      <Field label="Type" name="kind" id={id("kind")}>
+        <Select id={id("kind")} name="kind" defaultValue={item?.kind ?? "GAIN"}>
+          {Object.entries(ITEM_KIND).map(([k, l]) => (
+            <option key={k} value={k}>
+              {l}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <Field label="Mode de calcul" name="calc" id={id("calc")}>
+        <Select id={id("calc")} name="calc" defaultValue={item?.calc ?? "AMOUNT"}>
+          {Object.entries(ITEM_CALC).map(([k, l]) => (
+            <option key={k} value={k}>
+              {l}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <Field label="Ordre d'affichage" name="sortOrder" id={id("order")}>
+        <Input id={id("order")} name="sortOrder" type="number" defaultValue={item?.sortOrder ?? 50} />
+      </Field>
+      <Field
+        label="Majoration HS (%)"
+        name="overtimeCoefficientPercent"
+        id={id("ot")}
+        hint="Heures supplémentaires uniquement."
+      >
+        <Input
+          id={id("ot")}
+          name="overtimeCoefficientPercent"
+          inputMode="decimal"
+          defaultValue={
+            item?.overtimeCoefficient ? String(Number(item.overtimeCoefficient) * 100) : ""
+          }
+        />
+      </Field>
+      <Field
+        label="Plafond d'exonération (FCFA)"
+        name="exemptCeiling"
+        id={id("ex")}
+        hint="Part du montant exonérée d'ITS et de CNPS."
+      >
+        <Input
+          id={id("ex")}
+          name="exemptCeiling"
+          inputMode="numeric"
+          defaultValue={item?.exemptCeiling ? String(Number(item.exemptCeiling)) : ""}
+        />
+      </Field>
+      <Field
+        label="Taux par défaut"
+        name="defaultRate"
+        id={id("rate")}
+        hint="Quantité × taux, ou % du salaire de base."
+      >
+        <Input
+          id={id("rate")}
+          name="defaultRate"
+          inputMode="decimal"
+          defaultValue={item?.defaultRate ? String(Number(item.defaultRate)) : ""}
+        />
+      </Field>
+      <Field
+        label="Formule de calcul"
+        name="defaultFormula"
+        id={id("formula")}
+        hint="Conservée sur toutes vos sociétés (même code). Ex. BASE * RATE / 100"
+        className="sm:col-span-2"
+      >
+        <Input
+          id={id("formula")}
+          name="defaultFormula"
+          defaultValue={item?.defaultFormula ?? ""}
+          placeholder="BASE * RATE / 100"
+          className="font-mono text-sm"
+        />
+      </Field>
+      <Field label="Description" name="description" id={id("desc")} className="sm:col-span-3">
+        <Input id={id("desc")} name="description" defaultValue={item?.description ?? ""} />
+      </Field>
+      <div className="flex flex-wrap items-center gap-5 text-sm sm:col-span-3">
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            name="taxable"
+            defaultChecked={item?.taxable ?? true}
+            className="size-4 accent-primary"
+          />{" "}
+          Imposable (ITS)
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            name="cnpsSubject"
+            defaultChecked={item?.cnpsSubject ?? true}
+            className="size-4 accent-primary"
+          />{" "}
+          Soumis CNPS
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            name="inKind"
+            defaultChecked={item?.inKind ?? false}
+            className="size-4 accent-primary"
+          />{" "}
+          Avantage en nature
+        </label>
+      </div>
+    </div>
+  );
+}
+
+/** Full plan-de-paie editor: list, inline edit of any field, create, activate/deactivate. */
+export function PayrollItemsManager({ items }: { items: EditablePayrollItem[] }) {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editing = items.find((i) => i.id === editingId) ?? null;
+
+  return (
+    <div className="flex flex-col gap-6">
+      <Card>
+        <CardHeader
+          title="Rubriques"
+          description="Modifiez Code et Libellé directement dans le tableau (puis OK), ou ouvrez Modifier pour le reste."
+        />
+        <TableWrap>
+          <Table>
+            <thead>
+              <tr>
+                <Th className="min-w-[9rem]">Code</Th>
+                <Th className="min-w-[14rem]">Libellé</Th>
+                <Th>Type</Th>
+                <Th>Calcul</Th>
+                <Th>Formule</Th>
+                <Th>Imposable</Th>
+                <Th>CNPS</Th>
+                <Th className="text-right">Exonéré jusqu&apos;à</Th>
+                <Th>État</Th>
+                <Th className="w-[1%] whitespace-nowrap text-right">Actions</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((i) => (
+                <Tr key={i.id} className={i.active ? undefined : "opacity-60"}>
+                  <Td className="align-middle">
+                    <ActionForm
+                      action={updateItemCode.bind(null, i.id)}
+                      className="flex min-w-[8.5rem] items-center gap-1.5"
+                    >
+                      <Input
+                        name="code"
+                        defaultValue={i.code}
+                        required
+                        maxLength={30}
+                        aria-label={`Code ${i.label}`}
+                        title="Modifier le code puis Entrée ou OK"
+                        className="h-8 w-[7.5rem] font-mono text-xs uppercase"
+                      />
+                      <Button type="submit" size="sm" variant="secondary" className="h-8 shrink-0 px-2">
+                        OK
+                      </Button>
+                    </ActionForm>
+                  </Td>
+                  <Td className="align-middle">
+                    <ActionForm
+                      action={updateItemLabel.bind(null, i.id)}
+                      className="flex min-w-[12rem] items-center gap-1.5"
+                    >
+                      <Input
+                        name="label"
+                        defaultValue={i.label}
+                        required
+                        maxLength={120}
+                        aria-label={`Libellé ${i.code}`}
+                        title="Modifier le libellé puis Entrée ou OK"
+                        className="h-8 min-w-[10rem] flex-1 text-sm"
+                      />
+                      <Button type="submit" size="sm" variant="secondary" className="h-8 shrink-0 px-2">
+                        OK
+                      </Button>
+                    </ActionForm>
+                    {i.inKind ? (
+                      <Badge tone="warning" className="mt-1">
+                        En nature
+                      </Badge>
+                    ) : null}
+                  </Td>
+                  <Td>{ITEM_KIND[i.kind]}</Td>
+                  <Td className="text-muted-foreground">{ITEM_CALC[i.calc]}</Td>
+                  <Td
+                    className="max-w-[10rem] truncate font-mono text-xs text-muted-foreground"
+                    title={i.defaultFormula ?? undefined}
+                  >
+                    {i.defaultFormula?.trim() || "—"}
+                  </Td>
+                  <Td>{i.kind === "GAIN" ? (i.taxable ? "Oui" : "Non") : "—"}</Td>
+                  <Td>{i.kind === "GAIN" ? (i.cnpsSubject ? "Oui" : "Non") : "—"}</Td>
+                  <Td className="num">{i.exemptCeiling ? formatFcfa(i.exemptCeiling) : "—"}</Td>
+                  <Td>
+                    <Badge tone={i.active ? "success" : "neutral"}>
+                      {i.active ? "Active" : "Inactive"}
+                    </Badge>
+                  </Td>
+                  <Td className="text-right align-middle">
+                    <div className="inline-flex shrink-0 items-center gap-2">
+                      <Button
+                        type="button"
+                        variant={editingId === i.id ? "secondary" : "outline"}
+                        size="sm"
+                        className="shrink-0"
+                        onClick={() => setEditingId(editingId === i.id ? null : i.id)}
+                      >
+                        <Pencil className="size-3.5 shrink-0" aria-hidden />
+                        <span>{editingId === i.id ? "Fermer" : "Modifier"}</span>
+                      </Button>
+                      <form action={toggleItem.bind(null, i.id)} className="shrink-0">
+                        <Button type="submit" variant="ghost" size="sm" className="shrink-0">
+                          {i.active ? "Désactiver" : "Activer"}
+                        </Button>
+                      </form>
+                    </div>
+                  </Td>
+                </Tr>
+              ))}
+            </tbody>
+          </Table>
+        </TableWrap>
+
+        {editing ? (
+          <div className="border-t border-border bg-muted/30 p-5">
+            <div className="mb-4">
+              <p className="text-sm font-semibold">
+                Modifier <span className="font-mono text-xs">{editing.code}</span> — {editing.label}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Tous les champs sont modifiables. Les bulletins déjà calculés ne changent pas.
+              </p>
+            </div>
+            <ActionForm
+              key={editing.id}
+              action={updateItem.bind(null, editing.id)}
+              className="flex flex-col gap-4"
+              onSuccess={() => setEditingId(null)}
+            >
+              <ItemFields item={editing} idPrefix={`edit-${editing.id}`} allowCodeEdit />
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <SubmitButton pendingLabel="Enregistrement…">Enregistrer les modifications</SubmitButton>
+                <Button type="button" variant="outline" className="shrink-0" onClick={() => setEditingId(null)}>
+                  Annuler
+                </Button>
+              </div>
+            </ActionForm>
+          </div>
+        ) : null}
+      </Card>
+
+      <Card>
+        <CardHeader title="Nouvelle rubrique" />
+        <CardBody>
+          <ActionForm action={createItem} className="flex flex-col gap-4" resetOnSuccess>
+            <ItemFields idPrefix="new" allowCodeEdit />
+            <div>
+              <SubmitButton pendingLabel="Création…">Créer la rubrique</SubmitButton>
+            </div>
+          </ActionForm>
+        </CardBody>
+      </Card>
+    </div>
+  );
+}

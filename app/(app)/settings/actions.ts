@@ -384,6 +384,109 @@ export async function createItem(_prev: ActionState, formData: FormData): Promis
   return result;
 }
 
+/** Quick rename of a rubrique code from the plan-de-paie table. */
+export async function updateItemCode(
+  itemId: string,
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const result = await runAction(async () => {
+    const session = await requirePermission("settings:write");
+    const code = z
+      .string({ message: "Code requis." })
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z0-9_]{1,30}$/, "Code : lettres, chiffres ou _ (ex. 1000).")
+      .parse(formObject(formData).code);
+
+    const before = await db.payrollItem.findFirst({
+      where: { id: itemId, organizationId: session.organizationId },
+    });
+    if (!before) throw new UserError("Rubrique introuvable.");
+    if (before.code.toUpperCase() === code) return { message: "Code inchangé." };
+
+    const clash = await db.payrollItem.findFirst({
+      where: {
+        organizationId: session.organizationId,
+        code: { equals: code, mode: "insensitive" },
+        NOT: { id: itemId },
+      },
+      select: { id: true },
+    });
+    if (clash) throw new UserError(`Le code ${code} est déjà utilisé.`);
+
+    await db.$transaction(async (tx) => {
+      await tx.payrollItem.update({ where: { id: itemId }, data: { code } });
+      await audit(
+        session,
+        {
+          action: "item.rename",
+          entity: "PayrollItem",
+          entityId: itemId,
+          summary: `Code rubrique ${before.code} → ${code}.`,
+          before: { code: before.code },
+          after: { code },
+        },
+        tx,
+      );
+    });
+
+    if (before.defaultFormula?.trim()) {
+      const { syncFormulasAcrossUserCompanies } = await import("@/lib/payroll/formula-catalog");
+      await syncFormulasAcrossUserCompanies(session.userId, [
+        {
+          code,
+          formula: before.defaultFormula,
+          label: before.label,
+          section: before.kind === "GAIN" ? "EARNING" : "DEDUCTION",
+        },
+      ]);
+    }
+
+    return { message: `Code mis à jour : ${before.code} → ${code}.` };
+  });
+  if (result?.ok) revalidateSettings("payroll-items");
+  return result;
+}
+
+/** Quick update of a rubrique label from the plan-de-paie table. */
+export async function updateItemLabel(
+  itemId: string,
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const result = await runAction(async () => {
+    const session = await requirePermission("settings:write");
+    const label = requiredText("Libellé", 120).parse(formObject(formData).label);
+
+    const before = await db.payrollItem.findFirst({
+      where: { id: itemId, organizationId: session.organizationId },
+    });
+    if (!before) throw new UserError("Rubrique introuvable.");
+    if (before.label === label) return { message: "Libellé inchangé." };
+
+    await db.$transaction(async (tx) => {
+      await tx.payrollItem.update({ where: { id: itemId }, data: { label } });
+      await audit(
+        session,
+        {
+          action: "item.relabel",
+          entity: "PayrollItem",
+          entityId: itemId,
+          summary: `Libellé ${before.code} : « ${before.label} » → « ${label} ».`,
+          before: { label: before.label },
+          after: { label },
+        },
+        tx,
+      );
+    });
+
+    return { message: `Libellé mis à jour : « ${label} ».` };
+  });
+  if (result?.ok) revalidateSettings("payroll-items");
+  return result;
+}
+
 export async function updateItem(itemId: string, _prev: ActionState, formData: FormData): Promise<ActionState> {
   const result = await runAction(async () => {
     const session = await requirePermission("settings:write");
@@ -393,17 +496,35 @@ export async function updateItem(itemId: string, _prev: ActionState, formData: F
       where: { id: itemId, organizationId: session.organizationId },
     });
     if (!before) throw new UserError("Rubrique introuvable.");
-    if (before.code !== input.code) throw new UserError("Le code d'une rubrique ne peut pas être modifié.");
+
+    const codeChanged = before.code.toUpperCase() !== input.code;
+    if (codeChanged) {
+      const clash = await db.payrollItem.findFirst({
+        where: {
+          organizationId: session.organizationId,
+          code: { equals: input.code, mode: "insensitive" },
+          NOT: { id: itemId },
+        },
+        select: { id: true },
+      });
+      if (clash) throw new UserError(`Le code ${input.code} est déjà utilisé par une autre rubrique.`);
+    }
+
     const data = itemData(input);
     await db.$transaction(async (tx) => {
-      await tx.payrollItem.update({ where: { id: itemId }, data });
+      await tx.payrollItem.update({
+        where: { id: itemId },
+        data: { ...data, code: input.code },
+      });
       await audit(
         session,
         {
           action: "item.update",
           entity: "PayrollItem",
           entityId: itemId,
-          summary: `Modification de la rubrique ${before.code}.`,
+          summary: codeChanged
+            ? `Modification de la rubrique ${before.code} → ${input.code}.`
+            : `Modification de la rubrique ${before.code}.`,
           before,
           after: input,
         },
@@ -419,7 +540,11 @@ export async function updateItem(itemId: string, _prev: ActionState, formData: F
         section: input.kind === "GAIN" ? "EARNING" : "DEDUCTION",
       },
     ]);
-    return { message: "Rubrique enregistrée (formule synchronisée sur vos sociétés)." };
+    return {
+      message: codeChanged
+        ? `Rubrique enregistrée (${before.code} → ${input.code}). Formule synchronisée sur vos sociétés.`
+        : "Rubrique enregistrée (formule synchronisée sur vos sociétés).",
+    };
   });
   if (result?.ok) revalidateSettings("payroll-items");
   return result;
