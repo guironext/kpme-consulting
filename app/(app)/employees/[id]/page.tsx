@@ -18,11 +18,11 @@ import { db } from "@/lib/db";
 import { formatDate, formatFcfa, periodLabel, toIsoDate } from "@/lib/format";
 import { CONTRACT_TYPES, EMPLOYEE_STATUS, GENDER, MARITAL_STATUS, RELATION } from "@/lib/labels";
 import { suggestTaxParts } from "@/lib/payroll/tax-parts";
+import { AddRecurringForm } from "@/components/employees/add-recurring-form";
 import {
   addAmendment,
   addContract,
   addDependent,
-  addRecurring,
   removeDependent,
   removeRecurring,
   updateContract,
@@ -83,7 +83,11 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
   const canSalary = has("employee:salary");
   const [items, categories] = canWrite
     ? await Promise.all([
-        db.payrollItem.findMany({ where: { organizationId: session.organizationId, active: true, calc: "AMOUNT", kind: "GAIN" }, orderBy: { sortOrder: "asc" } }),
+        db.payrollItem.findMany({
+          where: { organizationId: session.organizationId, active: true, calc: "AMOUNT" },
+          orderBy: [{ kind: "asc" }, { sortOrder: "asc" }, { label: "asc" }],
+          select: { id: true, code: true, label: true, kind: true },
+        }),
         db.salaryCategory.findMany({ where: { organizationId: session.organizationId }, orderBy: [{ code: "asc" }, { step: "asc" }] }),
       ])
     : [[], []];
@@ -390,17 +394,35 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
       {/* Recurring ----------------------------------------------------------- */}
       {canSalary ? (
         <Card className="mt-6">
-          <CardHeader title="Éléments récurrents" description="Appliqués automatiquement chaque mois (transport, logement, avantages…). Une variable du mois les remplace pour la rubrique concernée." />
+          <CardHeader
+            title="Éléments récurrents"
+            description="Appliqués automatiquement chaque mois (transport, logement, retenues…). Une variable du mois remplace la rubrique concernée."
+          />
           {employee.recurringElements.length === 0 ? (
-            <p className="px-5 py-4 text-sm text-muted-foreground">Aucun élément récurrent.</p>
+            <p className="px-5 py-4 text-sm text-muted-foreground">Aucun élément récurrent — ajoutez-en ci-dessous.</p>
           ) : (
             <TableWrap>
               <Table>
-                <thead><tr><Th>Rubrique</Th><Th className="text-right">Montant</Th><Th>Depuis</Th><Th>Jusqu&apos;au</Th><Th /></tr></thead>
+                <thead>
+                  <tr>
+                    <Th>Code</Th>
+                    <Th>Rubrique</Th>
+                    <Th className="text-right">Montant</Th>
+                    <Th>Depuis</Th>
+                    <Th>Jusqu&apos;au</Th>
+                    <Th />
+                  </tr>
+                </thead>
                 <tbody>
                   {employee.recurringElements.map((r) => (
                     <Tr key={r.id}>
-                      <Td>{r.item.label}</Td>
+                      <Td className="font-mono text-xs">{r.item.code}</Td>
+                      <Td>
+                        {r.item.label}
+                        <span className="ml-2 text-xs text-muted-foreground">
+                          {r.item.kind === "GAIN" ? "Gain" : "Retenue"}
+                        </span>
+                      </Td>
                       <Td className="num">{formatFcfa(r.amount, true)}</Td>
                       <Td>{formatDate(r.startDate)}</Td>
                       <Td>{formatDate(r.endDate)}</Td>
@@ -420,16 +442,18 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
             </TableWrap>
           )}
           {canWrite ? (
-            <ActionForm action={addRecurring.bind(null, employee.id)} className="grid items-end gap-3 border-t border-border p-5 sm:grid-cols-5" resetOnSuccess>
-              <Field label="Rubrique" name="itemId" className="sm:col-span-2">
-                <Select id="itemId" name="itemId" required>
-                  {items.map((i) => <option key={i.id} value={i.id}>{i.label}</option>)}
-                </Select>
-              </Field>
-              <Field label="Montant (FCFA)" name="amount"><Input id="amount" name="amount" inputMode="numeric" required /></Field>
-              <Field label="À partir du" name="startDate" id="startDate-rec"><Input id="startDate-rec" name="startDate" type="date" required defaultValue={toIsoDate(new Date())} /></Field>
-              <SubmitButton pendingLabel="Ajout…">Ajouter</SubmitButton>
-            </ActionForm>
+            <AddRecurringForm
+              employeeId={employee.id}
+              items={items.map((i) => ({
+                id: i.id,
+                code: i.code,
+                label: i.label,
+                kind: i.kind as "GAIN" | "DEDUCTION",
+              }))}
+              takenItemIds={employee.recurringElements
+                .filter((r) => !r.endDate || r.endDate >= today)
+                .map((r) => r.itemId)}
+            />
           ) : null}
         </Card>
       ) : null}

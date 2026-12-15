@@ -629,12 +629,38 @@ export async function deleteEmployee(employeeId: string, _prev: ActionState, _fo
 // Recurring elements
 // ---------------------------------------------------------------------------
 
-const recurringSchema = z.object({
-  itemId: z.string().min(1, "Rubrique requise."),
-  amount: positiveMoney.optional(),
-  startDate: isoDate,
-  endDate: optionalIsoDate,
-});
+const recurringSchema = z
+  .object({
+    mode: z.enum(["existing", "new"]).default("existing"),
+    itemId: z.string().optional(),
+    newCode: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z0-9_]{1,30}$/, "Code : lettres, chiffres ou _.")
+      .optional(),
+    newLabel: optionalText(120),
+    newKind: z.enum(["GAIN", "DEDUCTION"]).optional(),
+    amount: positiveMoney.optional(),
+    startDate: isoDate,
+    endDate: optionalIsoDate,
+  })
+  .superRefine((value, ctx) => {
+    if (value.mode === "existing" && !value.itemId) {
+      ctx.addIssue({ code: "custom", path: ["itemId"], message: "Rubrique requise." });
+    }
+    if (value.mode === "new") {
+      if (!value.newCode) {
+        ctx.addIssue({ code: "custom", path: ["newCode"], message: "Code requis." });
+      }
+      if (!value.newLabel) {
+        ctx.addIssue({ code: "custom", path: ["newLabel"], message: "Libellé requis." });
+      }
+    }
+    if (!value.amount) {
+      ctx.addIssue({ code: "custom", path: ["amount"], message: "Montant requis." });
+    }
+  });
 
 export async function addRecurring(
   employeeId: string,
@@ -645,20 +671,80 @@ export async function addRecurring(
     const session = await requirePermission("employee:write");
     await requirePermission("employee:salary");
     const input = recurringSchema.parse(formObject(formData));
-    const [employee, item] = await Promise.all([
-      db.employee.findFirst({ where: { id: employeeId, organizationId: session.organizationId }, select: { id: true } }),
-      db.payrollItem.findFirst({ where: { id: input.itemId, organizationId: session.organizationId } }),
-    ]);
-    if (!employee || !item) throw new UserError("Référence invalide.");
-    if (item.calc !== "AMOUNT") throw new UserError("Seules les rubriques à montant peuvent être récurrentes.");
+    const orgId = session.organizationId;
+
+    const employee = await db.employee.findFirst({
+      where: { id: employeeId, organizationId: orgId },
+      select: { id: true },
+    });
+    if (!employee) throw new UserError("Salarié introuvable.");
     if (!input.amount) throw new UserError("Montant requis.");
+    if (input.endDate && input.endDate < input.startDate) {
+      throw new UserError("La date de fin doit être postérieure au début.");
+    }
+
+    let item = input.itemId
+      ? await db.payrollItem.findFirst({ where: { id: input.itemId, organizationId: orgId } })
+      : null;
+
+    if (input.mode === "new") {
+      const code = input.newCode!;
+      const existing = await db.payrollItem.findFirst({
+        where: { organizationId: orgId, code: { equals: code, mode: "insensitive" } },
+      });
+      if (existing) {
+        if (existing.calc !== "AMOUNT") {
+          throw new UserError(`La rubrique ${existing.code} n'accepte pas un montant récurrent.`);
+        }
+        item = existing;
+      } else {
+        item = await db.payrollItem.create({
+          data: {
+            organizationId: orgId,
+            code,
+            label: input.newLabel!,
+            kind: input.newKind ?? "GAIN",
+            calc: "AMOUNT",
+            taxable: (input.newKind ?? "GAIN") === "GAIN",
+            cnpsSubject: (input.newKind ?? "GAIN") === "GAIN",
+            sortOrder: 50,
+            active: true,
+          },
+        });
+      }
+    }
+
+    if (!item) throw new UserError("Rubrique invalide.");
+    if (item.calc !== "AMOUNT") {
+      throw new UserError("Seules les rubriques à montant peuvent être récurrentes.");
+    }
+    if (!item.active) throw new UserError("Cette rubrique est inactive.");
+
+    const resolved = item;
+    const amount = input.amount;
+
+    const duplicate = await db.recurringElement.findFirst({
+      where: {
+        organizationId: orgId,
+        employeeId,
+        itemId: resolved.id,
+        OR: [{ endDate: null }, { endDate: { gte: fromIsoDate(input.startDate) } }],
+      },
+      select: { id: true },
+    });
+    if (duplicate) {
+      throw new UserError(
+        `Un élément récurrent « ${resolved.label} » est déjà actif pour ce salarié. Supprimez-le ou mettez une date de fin avant d'en ajouter un autre.`,
+      );
+    }
+
     await db.$transaction(async (tx) => {
       const created = await tx.recurringElement.create({
         data: {
-          organizationId: session.organizationId,
+          organizationId: orgId,
           employeeId,
-          itemId: item.id,
-          amount: input.amount,
+          itemId: resolved.id,
+          amount,
           startDate: fromIsoDate(input.startDate),
           endDate: input.endDate ? fromIsoDate(input.endDate) : null,
         },
@@ -669,16 +755,30 @@ export async function addRecurring(
           action: "recurring.create",
           entity: "RecurringElement",
           entityId: created.id,
-          summary: `Élément récurrent ${item.code} : ${input.amount} FCFA.`,
-          after: input,
+          summary: `Élément récurrent ${resolved.code} : ${amount} FCFA.`,
+          after: {
+            code: resolved.code,
+            label: resolved.label,
+            amount,
+            startDate: input.startDate,
+            endDate: input.endDate ?? null,
+            createdItem: input.mode === "new",
+          },
         },
         tx,
       );
     });
-    return { message: "Élément récurrent ajouté." };
+    return {
+      message:
+        input.mode === "new"
+          ? `Rubrique ${resolved.code} créée et élément récurrent ajouté.`
+          : "Élément récurrent ajouté.",
+    };
   });
   if (result?.ok) {
     for (const p of employeeCachePaths(employeeId)) revalidatePath(p);
+    revalidatePath("/settings/payroll-items");
+    revalidatePath("/gestionnaire/parametres/payroll-items");
   }
   return result;
 }
