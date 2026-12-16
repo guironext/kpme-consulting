@@ -99,10 +99,15 @@ export async function createOrganization(_prev: ActionState, formData: FormData)
         return created;
       });
 
-      await bootstrapOrganization(org.id);
+      // Reuse the gestionnaire's current company parameters (plan de paie, légal…)
+      // so new companies start with the same setup until they change them again.
+      await bootstrapOrganization(org.id, {
+        clerkUserId: session.userId,
+        preferredTemplateOrganizationId: session.organizationId,
+      });
       await writeActiveOrgCookie(org.id);
       newOrgId = org.id;
-      return { message: `Société « ${name} » créée.` };
+      return { message: `Société « ${name} » créée (paramètres repris de votre société actuelle).` };
     } catch (error) {
       if (isUniqueViolation(error)) {
         throw new UserError("Une société avec ce nom existe déjà.");

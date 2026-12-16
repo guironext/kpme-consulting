@@ -11,12 +11,133 @@ import { db } from "@/lib/db";
 export const DEFAULTS_SOURCE =
   "Valeur indicative d'initialisation — à valider par un expert paie ivoirien (CNPS / DGI / Code du travail).";
 
+const TEMPLATE_SOURCE =
+  "Recopié depuis une société existante du gestionnaire — modifiable à tout moment.";
+
+export type BootstrapOptions = {
+  /** Prefer this org as the parameter template (usually the gestionnaire's active company). */
+  preferredTemplateOrganizationId?: string | null;
+  /** Clerk user whose ACTIVE companies can serve as template. */
+  clerkUserId?: string | null;
+};
+
 /**
- * Copies the indicative default payroll plan and legal parameters into a new
- * organization. From then on the organization owns (and versions) its data:
- * no redeployment is ever needed to change a rate or a bracket.
+ * Pick the company whose parameters should seed a new one:
+ * preferred org (if it already has a plan de paie), else the oldest ACTIVE
+ * membership org that has payroll items.
  */
-export async function bootstrapOrganization(organizationId: string): Promise<void> {
+export async function resolveParameterTemplateOrgId(
+  clerkUserId: string,
+  preferredOrganizationId?: string | null,
+): Promise<string | null> {
+  if (preferredOrganizationId) {
+    const count = await db.payrollItem.count({
+      where: { organizationId: preferredOrganizationId },
+    });
+    if (count > 0) return preferredOrganizationId;
+  }
+
+  const memberships = await db.membership.findMany({
+    where: { clerkUserId, status: "ACTIVE" },
+    orderBy: { createdAt: "asc" },
+    select: { organizationId: true },
+  });
+
+  for (const m of memberships) {
+    if (m.organizationId === preferredOrganizationId) continue;
+    const count = await db.payrollItem.count({ where: { organizationId: m.organizationId } });
+    if (count > 0) return m.organizationId;
+  }
+  return null;
+}
+
+async function bootstrapFromTemplate(
+  organizationId: string,
+  templateOrganizationId: string,
+): Promise<void> {
+  const [items, rules, brackets, reductions, leaveTypes] = await Promise.all([
+    db.payrollItem.findMany({ where: { organizationId: templateOrganizationId } }),
+    db.legalRule.findMany({ where: { organizationId: templateOrganizationId } }),
+    db.incomeTaxBracket.findMany({ where: { organizationId: templateOrganizationId } }),
+    db.familyTaxReduction.findMany({ where: { organizationId: templateOrganizationId } }),
+    db.leaveType.findMany({ where: { organizationId: templateOrganizationId } }),
+  ]);
+
+  await db.$transaction([
+    db.payrollItem.createMany({
+      skipDuplicates: true,
+      data: items.map((i) => ({
+        organizationId,
+        code: i.code,
+        label: i.label,
+        description: i.description,
+        kind: i.kind,
+        calc: i.calc,
+        taxable: i.taxable,
+        cnpsSubject: i.cnpsSubject,
+        exemptCeiling: i.exemptCeiling,
+        inKind: i.inKind,
+        defaultRate: i.defaultRate,
+        defaultFormula: i.defaultFormula,
+        overtimeCoefficient: i.overtimeCoefficient,
+        sortOrder: i.sortOrder,
+        active: i.active,
+      })),
+    }),
+    db.legalRule.createMany({
+      skipDuplicates: true,
+      data: rules.map((r) => ({
+        organizationId,
+        code: r.code,
+        label: r.label,
+        unit: r.unit,
+        group: r.group,
+        value: r.value,
+        effectiveFrom: r.effectiveFrom,
+        source: r.source ? `${TEMPLATE_SOURCE} (${r.source})` : TEMPLATE_SOURCE,
+        createdBy: r.createdBy,
+      })),
+    }),
+    db.incomeTaxBracket.createMany({
+      skipDuplicates: true,
+      data: brackets.map((b) => ({
+        organizationId,
+        effectiveFrom: b.effectiveFrom,
+        lowerBound: b.lowerBound,
+        upperBound: b.upperBound,
+        rate: b.rate,
+      })),
+    }),
+    db.familyTaxReduction.createMany({
+      skipDuplicates: true,
+      data: reductions.map((r) => ({
+        organizationId,
+        effectiveFrom: r.effectiveFrom,
+        parts: r.parts,
+        amount: r.amount,
+      })),
+    }),
+    db.leaveType.createMany({
+      skipDuplicates: true,
+      data:
+        leaveTypes.length > 0
+          ? leaveTypes.map((l) => ({
+              organizationId,
+              code: l.code,
+              label: l.label,
+              paid: l.paid,
+              accrualPerMonth: l.accrualPerMonth,
+            }))
+          : [
+              { organizationId, code: "CP", label: "Congé payé", paid: true, accrualPerMonth: "2.2" },
+              { organizationId, code: "MAL", label: "Maladie", paid: true, accrualPerMonth: "0" },
+              { organizationId, code: "SSOLDE", label: "Sans solde", paid: false, accrualPerMonth: "0" },
+            ],
+    }),
+  ]);
+}
+
+async function bootstrapFromEngineDefaults(organizationId: string): Promise<void> {
   const effectiveFrom = new Date(`${DEFAULTS_EFFECTIVE_FROM}T00:00:00.000Z`);
 
   await db.$transaction([
@@ -79,4 +200,29 @@ export async function bootstrapOrganization(organizationId: string): Promise<voi
       ],
     }),
   ]);
+}
+
+/**
+ * Seeds payroll plan + legal parameters for a new organization.
+ * If the gestionnaire already configured another company, that company's
+ * parameters are copied; otherwise engine defaults are used.
+ */
+export async function bootstrapOrganization(
+  organizationId: string,
+  opts?: BootstrapOptions,
+): Promise<void> {
+  let templateId = opts?.preferredTemplateOrganizationId ?? null;
+  if (opts?.clerkUserId) {
+    templateId = await resolveParameterTemplateOrgId(opts.clerkUserId, templateId);
+  } else if (templateId) {
+    const count = await db.payrollItem.count({ where: { organizationId: templateId } });
+    if (count === 0) templateId = null;
+  }
+
+  if (templateId && templateId !== organizationId) {
+    await bootstrapFromTemplate(organizationId, templateId);
+    return;
+  }
+
+  await bootstrapFromEngineDefaults(organizationId);
 }

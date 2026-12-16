@@ -71,7 +71,11 @@ export async function requestAccess(input: AccessRequestInput): Promise<AccessRe
       });
   const waitForAdmin = admins > 0;
 
-  if (!waitForAdmin) await bootstrapOrganization(org.id);
+  if (!waitForAdmin) {
+    // First company for this user → engine defaults. Later companies (via
+    // createOrganization) copy from an existing configured company.
+    await bootstrapOrganization(org.id, { clerkUserId: input.userId });
+  }
 
   // Onboarding only exposes Gestionnaire: never create an ADMIN from this path.
   const effectiveRole: Role = "PAYROLL_MANAGER";

@@ -25,7 +25,7 @@ export function CreateCompanyForm({
       <Field
         label="Nom de la société *"
         name="name"
-        hint="Raison sociale ou nom commercial — doit être unique."
+        hint="Raison sociale unique. Le plan de paie et les paramètres légaux de votre société actuelle seront repris automatiquement."
       >
         <div className="relative">
           <Building2
