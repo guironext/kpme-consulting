@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { runAction, type ActionState } from "@/lib/actions";
 import { ONBOARDING_ROLES } from "@/lib/auth/permissions";
+import { writeActiveOrgCookie } from "@/lib/auth/active-org";
 import { homePathFor } from "@/lib/auth/routes";
 import { getClerkProfile, requireUserId } from "@/lib/auth/session";
 import { acceptInvitation } from "@/lib/invitations/service";
@@ -26,13 +27,14 @@ const acceptSchema = z.object({
   invitationId: z.string().min(1, "Invitation requise."),
 });
 
-/** Submits an access request; the user stays on /onboarding until an admin validates. */
+/** Submits onboarding: activated users land on their role home; pending wait on /onboarding. */
 export async function submitOnboarding(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  let nextPath: string | null = null;
   const result = await runAction(async () => {
     const userId = await requireUserId();
     const input = onboardingSchema.parse(formObject(formData));
     const { email } = await getClerkProfile();
-    await requestAccess({
+    const outcome = await requestAccess({
       userId,
       email,
       fullName: input.fullName,
@@ -40,9 +42,20 @@ export async function submitOnboarding(_prev: ActionState, formData: FormData): 
       contact: input.contact,
       role: input.role,
     });
+    if (outcome.outcome === "activated") {
+      try {
+        await writeActiveOrgCookie(outcome.organizationId);
+      } catch (error) {
+        console.error("[onboarding] writeActiveOrgCookie failed", error);
+      }
+      // Onboarding activates as PAYROLL_MANAGER only (never ADMIN).
+      nextPath = homePathFor("PAYROLL_MANAGER");
+    } else {
+      nextPath = "/onboarding";
+    }
   });
 
-  if (result?.ok) redirect("/onboarding");
+  if (result?.ok && nextPath) redirect(nextPath);
   return result;
 }
 

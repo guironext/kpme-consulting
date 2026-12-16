@@ -30,6 +30,10 @@ export async function runAction<T = undefined>(
     }
     if (error instanceof UserError) return { ok: false, error: error.message };
     console.error("[action]", error);
+    // In local/dev, surface the real message so we can fix without guessing.
+    if (process.env.NODE_ENV !== "production" && error instanceof Error && error.message) {
+      return { ok: false, error: error.message };
+    }
     return { ok: false, error: "Une erreur inattendue est survenue. Réessayez." };
   }
 }

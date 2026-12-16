@@ -49,6 +49,8 @@ export async function requestAccess(input: AccessRequestInput): Promise<AccessRe
   let founded = false;
   if (!org) {
     try {
+      // Create the company in the same flow as membership below. If a later
+      // step fails, the user can retry with the same company name (org already exists).
       org = await db.organization.create({
         data: {
           name,
@@ -69,13 +71,9 @@ export async function requestAccess(input: AccessRequestInput): Promise<AccessRe
     : await db.membership.count({
         where: { organizationId: org.id, role: "ADMIN", status: "ACTIVE" },
       });
+  // Orphan companies (created before membership committed) have no admin either —
+  // treat them like a first setup so onboarding can finish.
   const waitForAdmin = admins > 0;
-
-  if (!waitForAdmin) {
-    // First company for this user → engine defaults. Later companies (via
-    // createOrganization) copy from an existing configured company.
-    await bootstrapOrganization(org.id, { clerkUserId: input.userId });
-  }
 
   // Onboarding only exposes Gestionnaire: never create an ADMIN from this path.
   const effectiveRole: Role = "PAYROLL_MANAGER";
@@ -144,6 +142,16 @@ export async function requestAccess(input: AccessRequestInput): Promise<AccessRe
     );
     return membership.id;
   });
+
+  if (!waitForAdmin) {
+    // Seed after membership commits so a bootstrap failure never blocks access.
+    // createMany uses skipDuplicates (safe to retry from Paramètres later).
+    try {
+      await bootstrapOrganization(orgId, { clerkUserId: input.userId });
+    } catch (error) {
+      console.error("[onboarding] bootstrapOrganization failed", { organizationId: orgId, error });
+    }
+  }
 
   return waitForAdmin
     ? { outcome: "pending", organizationId: orgId, membershipId }
