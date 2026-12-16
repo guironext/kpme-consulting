@@ -100,48 +100,47 @@ export async function requestAccess(input: AccessRequestInput): Promise<AccessRe
       };
 
   const orgId = org.id;
-  const membershipId = await db.$transaction(async (tx) => {
-    const user = await ensureUser(
-      { clerkUserId: input.userId, email: input.email, displayName: input.fullName },
-      tx,
-    );
-    const membership = await tx.membership.upsert({
-      where: { organizationId_clerkUserId: { organizationId: orgId, clerkUserId: input.userId } },
-      update: { ...data, userId: user.id },
-      create: {
-        organizationId: orgId,
-        userId: user.id,
-        clerkUserId: input.userId,
-        ...data,
-      },
-    });
-    if (founded) {
-      await audit(
-        { organizationId: orgId, userId: input.userId, displayName: input.fullName },
-        {
-          action: "organization.create",
-          entity: "Organization",
-          entityId: orgId,
-          summary: `Société « ${name} » créée.`,
-        },
-        tx,
-      );
-    }
+  // Avoid interactive $transaction here: Neon pooler + PrismaPg can fail it in
+  // Server Actions even when the same flow works in a plain Node script.
+  const user = await ensureUser({
+    clerkUserId: input.userId,
+    email: input.email,
+    displayName: input.fullName,
+  });
+  const membership = await db.membership.upsert({
+    where: { organizationId_clerkUserId: { organizationId: orgId, clerkUserId: input.userId } },
+    update: { ...data, userId: user.id },
+    create: {
+      organizationId: orgId,
+      userId: user.id,
+      clerkUserId: input.userId,
+      ...data,
+    },
+  });
+  const membershipId = membership.id;
+  if (founded) {
     await audit(
       { organizationId: orgId, userId: input.userId, displayName: input.fullName },
       {
-        action: waitForAdmin ? "membership.request" : "membership.activate",
-        entity: "Membership",
-        entityId: membership.id,
-        summary: waitForAdmin
-          ? `${input.fullName} demande l'accès à « ${name} » (rôle souhaité : ${effectiveRole}).`
-          : `${input.fullName} devient gestionnaire de paie de « ${name} ».`,
-        after: { role: data.role, requestedRole: effectiveRole, contact: input.contact, status: data.status },
+        action: "organization.create",
+        entity: "Organization",
+        entityId: orgId,
+        summary: `Société « ${name} » créée.`,
       },
-      tx,
     );
-    return membership.id;
-  });
+  }
+  await audit(
+    { organizationId: orgId, userId: input.userId, displayName: input.fullName },
+    {
+      action: waitForAdmin ? "membership.request" : "membership.activate",
+      entity: "Membership",
+      entityId: membership.id,
+      summary: waitForAdmin
+        ? `${input.fullName} demande l'accès à « ${name} » (rôle souhaité : ${effectiveRole}).`
+        : `${input.fullName} devient gestionnaire de paie de « ${name} ».`,
+      after: { role: data.role, requestedRole: effectiveRole, contact: input.contact, status: data.status },
+    },
+  );
 
   if (!waitForAdmin) {
     // Seed after membership commits so a bootstrap failure never blocks access.
