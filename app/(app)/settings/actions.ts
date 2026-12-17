@@ -20,6 +20,12 @@ function revalidateSettings(subpath?: string) {
   revalidatePath(`/gestionnaire/parametres${suffix}`);
 }
 
+function revalidatePayrollViews() {
+  revalidatePath("/payroll");
+  revalidatePath("/gestionnaire");
+  revalidatePath("/gestionnaire/paie");
+}
+
 function uniqueGuard(error: unknown, message: string): never {
   if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") throw new UserError(message);
   throw error;
@@ -436,6 +442,14 @@ export async function updateItemCode(
       );
     });
 
+    const { syncPayrollItemToOpenPayslips } = await import("@/lib/payroll/sync-item-to-payslips");
+    const synced = await syncPayrollItemToOpenPayslips({
+      organizationId: session.organizationId,
+      fromCode: before.code,
+      toCode: code,
+      label: before.label,
+    });
+
     if (before.defaultFormula?.trim()) {
       const { syncFormulasAcrossUserCompanies } = await import("@/lib/payroll/formula-catalog");
       await syncFormulasAcrossUserCompanies(session.userId, [
@@ -448,9 +462,17 @@ export async function updateItemCode(
       ]);
     }
 
-    return { message: `Code mis à jour : ${before.code} → ${code}.` };
+    return {
+      message:
+        synced.lineCount > 0
+          ? `Code mis à jour : ${before.code} → ${code} (${synced.lineCount} ligne(s) de bulletin).`
+          : `Code mis à jour : ${before.code} → ${code}.`,
+    };
   });
-  if (result?.ok) revalidateSettings("payroll-items");
+  if (result?.ok) {
+    revalidateSettings("payroll-items");
+    revalidatePayrollViews();
+  }
   return result;
 }
 
@@ -486,9 +508,24 @@ export async function updateItemLabel(
       );
     });
 
-    return { message: `Libellé mis à jour : « ${label} ».` };
+    const { syncPayrollItemToOpenPayslips } = await import("@/lib/payroll/sync-item-to-payslips");
+    const synced = await syncPayrollItemToOpenPayslips({
+      organizationId: session.organizationId,
+      fromCode: before.code,
+      label,
+    });
+
+    return {
+      message:
+        synced.lineCount > 0
+          ? `Libellé mis à jour : « ${label} » (${synced.lineCount} ligne(s) de bulletin).`
+          : `Libellé mis à jour : « ${label} ».`,
+    };
   });
-  if (result?.ok) revalidateSettings("payroll-items");
+  if (result?.ok) {
+    revalidateSettings("payroll-items");
+    revalidatePayrollViews();
+  }
   return result;
 }
 
@@ -536,6 +573,17 @@ export async function updateItem(itemId: string, _prev: ActionState, formData: F
         tx,
       );
     });
+
+    const { syncPayrollItemToOpenPayslips } = await import("@/lib/payroll/sync-item-to-payslips");
+    const synced = await syncPayrollItemToOpenPayslips({
+      organizationId: session.organizationId,
+      fromCode: before.code,
+      toCode: input.code,
+      label: input.label,
+      formula: data.defaultFormula,
+      updateFormula: true,
+    });
+
     const { syncFormulasAcrossUserCompanies } = await import("@/lib/payroll/formula-catalog");
     await syncFormulasAcrossUserCompanies(session.userId, [
       {
@@ -547,11 +595,14 @@ export async function updateItem(itemId: string, _prev: ActionState, formData: F
     ]);
     return {
       message: codeChanged
-        ? `Rubrique enregistrée (${before.code} → ${input.code}). Formule synchronisée sur vos sociétés.`
-        : "Rubrique enregistrée (formule synchronisée sur vos sociétés).",
+        ? `Rubrique enregistrée (${before.code} → ${input.code})${synced.lineCount ? ` — ${synced.lineCount} ligne(s) bulletin` : ""}. Formule synchronisée sur vos sociétés.`
+        : `Rubrique enregistrée${synced.lineCount ? ` — ${synced.lineCount} ligne(s) bulletin` : ""} (formule synchronisée sur vos sociétés).`,
     };
   });
-  if (result?.ok) revalidateSettings("payroll-items");
+  if (result?.ok) {
+    revalidateSettings("payroll-items");
+    revalidatePayrollViews();
+  }
   return result;
 }
 
@@ -633,6 +684,14 @@ export async function updateItemFormula(
       );
     });
 
+    const { syncPayrollItemToOpenPayslips } = await import("@/lib/payroll/sync-item-to-payslips");
+    const synced = await syncPayrollItemToOpenPayslips({
+      organizationId: session.organizationId,
+      fromCode: before.code,
+      formula: trimmed,
+      updateFormula: true,
+    });
+
     const { syncFormulasAcrossUserCompanies } = await import("@/lib/payroll/formula-catalog");
     await syncFormulasAcrossUserCompanies(session.userId, [
       {
@@ -645,11 +704,14 @@ export async function updateItemFormula(
 
     return {
       message: trimmed
-        ? "Formule enregistrée et synchronisée sur vos sociétés."
-        : "Formule effacée.",
+        ? `Formule enregistrée et synchronisée sur vos sociétés${synced.lineCount ? ` (${synced.lineCount} ligne(s) bulletin)` : ""}.`
+        : `Formule effacée${synced.lineCount ? ` (${synced.lineCount} ligne(s) bulletin)` : ""}.`,
     };
   });
-  if (result?.ok) revalidateSettings("payroll-items");
+  if (result?.ok) {
+    revalidateSettings("payroll-items");
+    revalidatePayrollViews();
+  }
   return result;
 }
 

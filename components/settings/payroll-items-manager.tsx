@@ -340,7 +340,8 @@ export function PayrollItemsManager({ items }: { items: EditablePayrollItem[] })
                 Modifier <span className="font-mono text-xs">{editing.code}</span> — {editing.label}
               </p>
               <p className="text-xs text-muted-foreground">
-                Tous les champs sont modifiables. Les bulletins déjà calculés ne changent pas.
+                Tous les champs sont modifiables. Code, libellé et formule sont reportés sur les
+                bulletins des périodes non clôturées.
               </p>
             </div>
             <ActionForm
