@@ -1,9 +1,19 @@
+import { Suspense } from "react";
+import { io } from "next/cache";
 import { Tabs } from "@/components/layout/tabs";
 import { GestionnaireCompanyBar } from "@/components/org/gestionnaire-company-bar";
 import { pathsFor } from "@/lib/auth/app-paths";
 import { listUserOrganizations, requireSession } from "@/lib/auth/session";
 
-export default async function SettingsLayout({ children }: { children: React.ReactNode }) {
+export const instant = false;
+
+/**
+ * Auth + Clerk can call Web Crypto during prerender. `await io()` keeps this
+ * layout on the request; the parent app layout already wraps children in Suspense,
+ * and this inner boundary covers the settings chrome.
+ */
+async function SettingsChrome() {
+  await io();
   const session = await requireSession();
   const base = pathsFor(session.role).settings;
   const canManageMembers = session.permissions.has("members:manage");
@@ -29,6 +39,20 @@ export default async function SettingsLayout({ children }: { children: React.Rea
         {organizations.length > 0 ? <GestionnaireCompanyBar session={session} /> : null}
       </div>
       <Tabs items={tabs} />
+    </>
+  );
+}
+
+export default function SettingsLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <>
+      <Suspense
+        fallback={
+          <div className="mb-6 h-16 animate-pulse rounded-lg bg-muted/40" aria-busy="true" />
+        }
+      >
+        <SettingsChrome />
+      </Suspense>
       {children}
     </>
   );

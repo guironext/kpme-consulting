@@ -42,10 +42,10 @@ async function main() {
 
   console.log("→ Salariés, contrats, éléments");
   const transport = await db.payrollItem.findFirstOrThrow({
-    where: { organizationId: org.id, code: "PRIME_TRANSPORT" },
+    where: { organizationId: org.id, code: "5010" },
   });
   const hs50 = await db.payrollItem.findFirstOrThrow({
-    where: { organizationId: org.id, code: "HS_50" },
+    where: { organizationId: org.id, code: "1031" },
   });
 
   const alice = await db.employee.create({

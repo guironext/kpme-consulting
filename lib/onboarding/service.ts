@@ -149,6 +149,15 @@ export async function requestAccess(input: AccessRequestInput): Promise<AccessRe
       await bootstrapOrganization(orgId, { clerkUserId: input.userId });
     } catch (error) {
       console.error("[onboarding] bootstrapOrganization failed", { organizationId: orgId, error });
+      try {
+        const { ensureAsciiPayrollItemCodes } = await import("@/lib/payroll/ascii-item-codes");
+        await ensureAsciiPayrollItemCodes(orgId);
+      } catch (asciiError) {
+        console.error("[onboarding] ascii payroll item codes failed", {
+          organizationId: orgId,
+          error: asciiError,
+        });
+      }
     }
   }
 

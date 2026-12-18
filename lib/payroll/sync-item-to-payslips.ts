@@ -28,6 +28,8 @@ export type SyncPayrollItemToPayslipsInput = {
   /** When updateFormula is true, overwrite line formulas for this rubrique (null clears). */
   formula?: string | null;
   updateFormula?: boolean;
+  /** Also rewrite closed periods (one-shot ASCII code migration). */
+  includeClosed?: boolean;
 };
 
 /**
@@ -41,16 +43,18 @@ export async function syncPayrollItemToOpenPayslips(
   const toCode = normalizeCode(input.toCode ?? input.fromCode);
   if (!fromCode) return { lineCount: 0 };
 
-  const openPeriods = await db.payrollPeriod.findMany({
-    where: { organizationId: input.organizationId, status: { not: "CLOSED" } },
+  const periods = await db.payrollPeriod.findMany({
+    where: input.includeClosed
+      ? { organizationId: input.organizationId }
+      : { organizationId: input.organizationId, status: { not: "CLOSED" } },
     select: { id: true },
   });
-  if (openPeriods.length === 0) return { lineCount: 0 };
+  if (periods.length === 0) return { lineCount: 0 };
 
   const payslips = await db.payslip.findMany({
     where: {
       organizationId: input.organizationId,
-      periodId: { in: openPeriods.map((p) => p.id) },
+      periodId: { in: periods.map((p) => p.id) },
     },
     select: { id: true },
   });

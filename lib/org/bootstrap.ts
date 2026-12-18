@@ -219,10 +219,13 @@ export async function bootstrapOrganization(
     if (count === 0) templateId = null;
   }
 
+  const { ensureAsciiPayrollItemCodes } = await import("@/lib/payroll/ascii-item-codes");
   if (templateId && templateId !== organizationId) {
+    // Remap the source company first so the copy already uses ASCII numeric codes.
+    await ensureAsciiPayrollItemCodes(templateId);
     await bootstrapFromTemplate(organizationId, templateId);
-    return;
+  } else {
+    await bootstrapFromEngineDefaults(organizationId);
   }
-
-  await bootstrapFromEngineDefaults(organizationId);
+  await ensureAsciiPayrollItemCodes(organizationId);
 }

@@ -80,6 +80,8 @@ export async function calculatePeriod(
 ): Promise<CalculationSummary> {
   const startedAt = Date.now();
   const orgId = session.organizationId;
+  const { ensureAsciiPayrollItemCodes } = await import("@/lib/payroll/ascii-item-codes");
+  await ensureAsciiPayrollItemCodes(orgId);
 
   const period = await db.payrollPeriod.findFirst({ where: { id: periodId, organizationId: orgId } });
   if (!period) throw new UserError("Période introuvable.");
@@ -408,6 +410,8 @@ export async function calculateEmployeePayslip(
   payslipType: IssuablePayslipType = "NORMAL",
 ): Promise<{ payslipId: string }> {
   const orgId = session.organizationId;
+  const { ensureAsciiPayrollItemCodes } = await import("@/lib/payroll/ascii-item-codes");
+  await ensureAsciiPayrollItemCodes(orgId);
   const period = await db.payrollPeriod.findFirst({ where: { id: periodId, organizationId: orgId } });
   if (!period) throw new UserError("Période introuvable.");
   if (period.status === "CLOSED") {

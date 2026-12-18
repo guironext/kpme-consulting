@@ -302,7 +302,7 @@ const itemSchema = z.object({
     .string({ message: "Code requis." })
     .trim()
     .toUpperCase()
-    .regex(/^[A-Z0-9_]{1,30}$/, "Code : lettres, chiffres ou _ (ex. 1000, SALAIRE_BASE)."),
+    .regex(/^\d{1,10}$/, "Code ASCII numérique requis (ex. 1000, 1020)."),
   label: requiredText("Libellé"),
   description: optionalText(300),
   /** GAIN | DEDUCTION | NON_SOUMIS (stored as GAIN with taxable/cnps off). */
@@ -406,8 +406,7 @@ export async function updateItemCode(
     const code = z
       .string({ message: "Code requis." })
       .trim()
-      .toUpperCase()
-      .regex(/^[A-Z0-9_]{1,30}$/, "Code : lettres, chiffres ou _ (ex. 1000).")
+      .regex(/^\d{1,10}$/, "Code ASCII numérique requis (ex. 1000, 1020).")
       .parse(formObject(formData).code);
 
     const before = await db.payrollItem.findFirst({

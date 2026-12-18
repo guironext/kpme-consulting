@@ -44,28 +44,46 @@ function ItemFields({
   item,
   idPrefix,
   allowCodeEdit,
+  codeOptions,
 }: {
   item?: EditablePayrollItem;
   idPrefix: string;
   allowCodeEdit: boolean;
+  /** Codes from PayrollItem.code in Prisma (current company). */
+  codeOptions?: string[];
 }) {
   const id = (n: string) => `${idPrefix}-${n}`;
+  const listId = `${idPrefix}-payroll-item-codes`;
+  const codes = codeOptions ?? [];
   return (
     <div className="grid gap-3 sm:grid-cols-3">
       <Field
         label="Code *"
         name="code"
         id={id("code")}
-        hint={allowCodeEdit ? "Lettres, chiffres ou _ (ex. 1000)" : undefined}
+        hint={
+          allowCodeEdit
+            ? "Code ASCII numérique uniquement (ex. 1000, 1020)."
+            : undefined
+        }
       >
         <Input
           id={id("code")}
           name="code"
           defaultValue={item?.code}
           required
-          maxLength={30}
-          className="font-mono uppercase"
+          maxLength={10}
+          inputMode="numeric"
+          pattern="[0-9]*"
+          list={listId}
+          autoComplete="off"
+          className="font-mono"
         />
+        <datalist id={listId}>
+          {codes.map((c) => (
+            <option key={c} value={c} />
+          ))}
+        </datalist>
       </Field>
       <Field label="Libellé *" name="label" id={id("label")} className="sm:col-span-2">
         <Input id={id("label")} name="label" defaultValue={item?.label} required />
@@ -136,13 +154,19 @@ function ItemFields({
         label="Formule de calcul"
         name="defaultFormula"
         id={id("formula")}
-        hint="Conservée sur toutes vos sociétés (même code). Ex. BASE * RATE / 100"
+        hint={
+          codes.length > 0
+            ? `Conservée sur toutes vos sociétés. Référez un code PayrollItem (ex. ${codes[0]}).`
+            : "Conservée sur toutes vos sociétés (même code). Ex. BASE * RATE / 100"
+        }
         className="sm:col-span-2"
       >
         <Input
           id={id("formula")}
           name="defaultFormula"
           defaultValue={item?.defaultFormula ?? ""}
+          list={listId}
+          autoComplete="off"
           placeholder="BASE * RATE / 100"
           className="font-mono text-sm"
         />
@@ -187,13 +211,22 @@ function ItemFields({
 export function PayrollItemsManager({ items }: { items: EditablePayrollItem[] }) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const editing = items.find((i) => i.id === editingId) ?? null;
+  const codeOptions = [
+    ...new Set(items.map((i) => i.code.trim().toUpperCase()).filter(Boolean)),
+  ].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const codesListId = "payroll-item-codes-inline";
 
   return (
     <div className="flex flex-col gap-6">
+      <datalist id={codesListId}>
+        {codeOptions.map((c) => (
+          <option key={c} value={c} />
+        ))}
+      </datalist>
       <Card>
         <CardHeader
           title="Rubriques"
-          description="Modifiez Code, Libellé, Calcul et Formule dans le tableau (puis OK), ou ouvrez Modifier pour le reste."
+          description="Colonne Code : codes ASCII numériques de PayrollItem (ex. 1000, 1020). Modifiez puis OK."
         />
         <TableWrap>
           <Table>
@@ -223,10 +256,14 @@ export function PayrollItemsManager({ items }: { items: EditablePayrollItem[] })
                         name="code"
                         defaultValue={i.code}
                         required
-                        maxLength={30}
+                        maxLength={10}
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        list={codesListId}
+                        autoComplete="off"
                         aria-label={`Code ${i.label}`}
-                        title="Modifier le code puis Entrée ou OK"
-                        className="h-8 w-[7.5rem] font-mono text-xs uppercase"
+                        title="Code ASCII numérique (ex. 1020) — Entrée ou OK"
+                        className="h-8 w-[7.5rem] font-mono text-xs"
                       />
                       <Button type="submit" size="sm" variant="secondary" className="h-8 shrink-0 px-2">
                         OK
@@ -290,9 +327,11 @@ export function PayrollItemsManager({ items }: { items: EditablePayrollItem[] })
                         name="defaultFormula"
                         defaultValue={i.defaultFormula ?? ""}
                         maxLength={200}
+                        list={codesListId}
+                        autoComplete="off"
                         aria-label={`Formule ${i.code}`}
                         placeholder="BASE * RATE / 100"
-                        title="Modifier la formule puis Entrée ou OK"
+                        title="Formule : BASE, RATE ou un code PayrollItem — Entrée ou OK"
                         className="h-8 min-w-[9rem] flex-1 font-mono text-xs"
                       />
                       <Button type="submit" size="sm" variant="secondary" className="h-8 shrink-0 px-2">
@@ -350,7 +389,12 @@ export function PayrollItemsManager({ items }: { items: EditablePayrollItem[] })
               className="flex flex-col gap-4"
               onSuccess={() => setEditingId(null)}
             >
-              <ItemFields item={editing} idPrefix={`edit-${editing.id}`} allowCodeEdit />
+              <ItemFields
+                item={editing}
+                idPrefix={`edit-${editing.id}`}
+                allowCodeEdit
+                codeOptions={codeOptions}
+              />
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <SubmitButton pendingLabel="Enregistrement…">Enregistrer les modifications</SubmitButton>
                 <Button type="button" variant="outline" className="shrink-0" onClick={() => setEditingId(null)}>
@@ -366,7 +410,7 @@ export function PayrollItemsManager({ items }: { items: EditablePayrollItem[] })
         <CardHeader title="Nouvelle rubrique" />
         <CardBody>
           <ActionForm action={createItem} className="flex flex-col gap-4" resetOnSuccess>
-            <ItemFields idPrefix="new" allowCodeEdit />
+            <ItemFields idPrefix="new" allowCodeEdit codeOptions={codeOptions} />
             <div>
               <SubmitButton pendingLabel="Création…">Créer la rubrique</SubmitButton>
             </div>

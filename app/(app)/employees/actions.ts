@@ -637,7 +637,7 @@ const recurringSchema = z
       .string()
       .trim()
       .toUpperCase()
-      .regex(/^[A-Z0-9_]{1,30}$/, "Code : lettres, chiffres ou _.")
+      .regex(/^\d{1,10}$/, "Code ASCII numérique requis (ex. 1020).")
       .optional(),
     newLabel: optionalText(120),
     newKind: z.enum(["GAIN", "DEDUCTION"]).optional(),

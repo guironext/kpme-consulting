@@ -10,6 +10,7 @@ import { requirePagePermission } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { formatFcfa } from "@/lib/format";
 import { ITEM_CALC, itemTypeLabel } from "@/lib/labels";
+import { ensureAsciiPayrollItemCodes } from "@/lib/payroll/ascii-item-codes";
 
 /** Auth + DB reads: Instant Navigations would flag every hop under the shell. */
 export const instant = false;
@@ -19,9 +20,10 @@ export const metadata = { title: "Plan de paie" };
 export default async function PayrollItemsPage() {
   const session = await requirePagePermission("settings:read");
   const canWrite = session.permissions.has("settings:write");
+  await ensureAsciiPayrollItemCodes(session.organizationId);
   const rows = await db.payrollItem.findMany({
     where: { organizationId: session.organizationId },
-    orderBy: [{ kind: "asc" }, { sortOrder: "asc" }],
+    orderBy: [{ sortOrder: "asc" }, { code: "asc" }],
   });
 
   const items: EditablePayrollItem[] = rows.map((i) => ({
@@ -46,9 +48,9 @@ export default async function PayrollItemsPage() {
     <>
       <PageHeader
         title="Plan de paie"
-        description={`Rubriques de gains et de retenues pour « ${session.organizationName} ». ${
+        description={`Rubriques de « ${session.organizationName} ». La colonne Code utilise uniquement des codes ASCII numériques (ex. 1000, 1020). ${
           canWrite
-            ? "Modifiez librement code, libellé, formule et autres paramètres."
+            ? "Modifiez code, libellé, formule et autres paramètres."
             : "Consultation seule."
         }`}
       />

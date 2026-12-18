@@ -97,14 +97,16 @@ export function AddRecurringForm({
           </Field>
         ) : (
           <>
-            <Field label="Code" name="newCode" hint="Ex. 1000 ou PRIME_X">
+            <Field label="Code" name="newCode" hint="Code ASCII numérique, ex. 1020">
               <Input
                 id="newCode"
                 name="newCode"
                 required
-                maxLength={30}
-                className="font-mono uppercase"
-                placeholder="1000"
+                maxLength={10}
+                inputMode="numeric"
+                pattern="[0-9]*"
+                className="font-mono"
+                placeholder="1020"
               />
             </Field>
             <Field label="Libellé" name="newLabel" className="sm:col-span-1 lg:col-span-1">

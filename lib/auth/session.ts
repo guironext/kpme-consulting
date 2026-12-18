@@ -1,6 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { redirect } from "next/navigation";
+import { io } from "next/cache";
 import { auth, currentUser } from "@clerk/nextjs/server";
 import type { MembershipStatus, Role } from "@/generated/prisma/client";
 import { readActiveOrgCookie } from "@/lib/auth/active-org";
@@ -54,6 +55,9 @@ export type AccessState =
   | { status: "new"; userId: string; email: string | null };
 
 const resolve = cache(async (): Promise<AccessState> => {
+  // Partial Prefetching can resolve cookies during prerender; Clerk then hits
+  // crypto.getRandomValues(). io() keeps that off the static shell.
+  await io();
   const { userId } = await auth();
   if (!userId) return { status: "signed-out" };
 
@@ -70,6 +74,15 @@ const resolve = cache(async (): Promise<AccessState> => {
     actives[0];
   if (active) {
     const orgLabel = active.organization.legalName || active.organization.sigle || active.organization.name;
+    try {
+      const { ensureAsciiPayrollItemCodes } = await import("@/lib/payroll/ascii-item-codes");
+      await ensureAsciiPayrollItemCodes(active.organization.id);
+    } catch (error) {
+      console.error("[session] ascii payroll item codes", {
+        organizationId: active.organization.id,
+        error,
+      });
+    }
     return {
       status: "ok",
       session: {
@@ -175,6 +188,7 @@ export type UserOrganization = {
 
 /** Active companies the signed-in user can switch into. */
 export async function listUserOrganizations(): Promise<UserOrganization[]> {
+  await io();
   const { userId } = await auth();
   if (!userId) return [];
   const rows = await db.membership.findMany({

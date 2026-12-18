@@ -48,7 +48,7 @@ describe("calculate – reference case A (300 000, 3 ans, transport)", () => {
   const result = calculate(
     context({
       employee: { taxParts: 1, seniorityDate: "2023-01-01", cmuBeneficiaries: 0 },
-      elements: [{ itemCode: "PRIME_TRANSPORT", amount: 25_000 }],
+      elements: [{ itemCode: "5010", amount: 25_000 }],
     }),
     rules,
   );
@@ -56,7 +56,7 @@ describe("calculate – reference case A (300 000, 3 ans, transport)", () => {
   it("computes seniority at 3 % of the base", () => {
     expect(result.seniorityYears).toBe(3);
     expect(result.seniorityRate.toString()).toBe("0.03");
-    expect(amount(result, "PRIME_ANCIENNETE")).toBe("9000");
+    expect(amount(result, "1020")).toBe("9000");
   });
 
   it("computes the gross and the social/tax bases", () => {
@@ -108,7 +108,7 @@ describe("calculate – family reduction and CMU dependants", () => {
       }),
       rules,
     );
-    expect(amount(result, "PRIME_ANCIENNETE")).toBe("60000"); // 6 years → 2 % + 4 × 1 % = 6 %
+    expect(amount(result, "1020")).toBe("60000"); // 6 years → 2 % + 4 × 1 % = 6 %
     expect(result.totals.itsBase.toString()).toBe("848000"); // 1 060 000 × 80 %
     // 26400 + 117600 + 11520 = 155520, minus 22000 for 3 parts
     expect(result.itsFamilyReduction.toString()).toBe("22000");
@@ -153,7 +153,7 @@ describe("calculate – ceilings", () => {
       context({ employee: { taxParts: 1, seniorityDate: "2025-01-01" } }),
       rules,
     );
-    expect(amount(result, "PRIME_ANCIENNETE")).toBeUndefined();
+    expect(amount(result, "1020")).toBeUndefined();
   });
 });
 
@@ -164,29 +164,29 @@ describe("calculate – elements", () => {
       context({
         baseSalary: 173_330,
         elements: [
-          { itemCode: "HS_15", quantity: 10 },
-          { itemCode: "HS_50", quantity: 4 },
+          { itemCode: "1019", quantity: 10 },
+          { itemCode: "1031", quantity: 4 },
         ],
       }),
       rules,
     );
-    expect(amount(result, "HS_15")).toBe("11500");
-    expect(amount(result, "HS_50")).toBe("6000");
+    expect(amount(result, "1019")).toBe("11500");
+    expect(amount(result, "1031")).toBe("6000");
     expect(result.totals.gross.toString()).toBe("190830");
   });
 
   it("deducts unpaid absences from the gross (case F)", () => {
     const result = calculate(
-      context({ elements: [{ itemCode: "ABS_NON_PAYEE", quantity: 3 }] }),
+      context({ elements: [{ itemCode: "1010", quantity: 3 }] }),
       rules,
     );
-    expect(amount(result, "ABS_NON_PAYEE")).toBe("-30000");
+    expect(amount(result, "1010")).toBe("-30000");
     expect(result.totals.gross.toString()).toBe("270000");
   });
 
   it("counts benefits in kind in the gross then deducts them from the net (case I)", () => {
     const result = calculate(
-      context({ elements: [{ itemCode: "AVANTAGE_NATURE", amount: 20_000 }] }),
+      context({ elements: [{ itemCode: "1106", amount: 20_000 }] }),
       rules,
     );
     expect(result.totals.gross.toString()).toBe("320000");
@@ -198,14 +198,14 @@ describe("calculate – elements", () => {
 
   it("deducts advances after tax without changing the tax base", () => {
     const base = calculate(context(), rules);
-    const result = calculate(context({ elements: [{ itemCode: "AVANCE", amount: 50_000 }] }), rules);
+    const result = calculate(context({ elements: [{ itemCode: "2010", amount: 50_000 }] }), rules);
     expect(result.totals.taxableGross.toString()).toBe(base.totals.taxableGross.toString());
     expect(result.totals.netPay.toString()).toBe(base.totals.netPay.minus(50_000).toString());
   });
 
   it("warns on a negative net pay", () => {
     const result = calculate(
-      context({ elements: [{ itemCode: "SAISIE", amount: 900_000 }] }),
+      context({ elements: [{ itemCode: "2030", amount: 900_000 }] }),
       rules,
     );
     expect(result.warnings.map((w) => w.code)).toContain("NET_NEGATIVE");
@@ -227,7 +227,7 @@ describe("calculate – proration", () => {
       }),
       rules,
     );
-    expect(amount(result, "SALAIRE_BASE")).toBe("160000"); // 16 / 31 days
+    expect(amount(result, "1000")).toBe("160000"); // 16 / 31 days
     expect(result.warnings.map((w) => w.code)).toContain("PARTIAL_PERIOD");
   });
 
@@ -239,7 +239,7 @@ describe("calculate – proration", () => {
       }),
       rules,
     );
-    expect(amount(result, "SALAIRE_BASE")).toBe("150000"); // 15 / 31 days
+    expect(amount(result, "1000")).toBe("150000"); // 15 / 31 days
   });
 
   it("fails when there is no contract in the period", () => {
@@ -279,7 +279,7 @@ describe("rules versioning", () => {
 
 describe("determinism", () => {
   it("returns identical results for identical inputs", () => {
-    const ctx = context({ elements: [{ itemCode: "HS_50", quantity: 7 }] });
+    const ctx = context({ elements: [{ itemCode: "1031", quantity: 7 }] });
     const a = calculate(ctx, rules);
     const b = calculate(ctx, rules);
     expect(a.totals.netPay.toString()).toBe(b.totals.netPay.toString());
@@ -290,7 +290,7 @@ describe("determinism", () => {
     const result = calculate(
       context({
         baseSalary: 333_333,
-        elements: [{ itemCode: "HS_50", quantity: 7.5 }],
+        elements: [{ itemCode: "1031", quantity: 7.5 }],
       }),
       rules,
     );
