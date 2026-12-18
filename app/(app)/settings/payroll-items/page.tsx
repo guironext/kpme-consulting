@@ -9,7 +9,7 @@ import {
 import { requirePagePermission } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { formatFcfa } from "@/lib/format";
-import { ITEM_CALC, itemTypeLabel } from "@/lib/labels";
+import { ITEM_CALC, isNonSoumisePayrollItem, itemTypeLabel } from "@/lib/labels";
 import { ensureAsciiPayrollItemCodes } from "@/lib/payroll/ascii-item-codes";
 
 /** Auth + DB reads: Instant Navigations would flag every hop under the shell. */
@@ -48,7 +48,7 @@ export default async function PayrollItemsPage() {
     <>
       <PageHeader
         title="Plan de paie"
-        description={`Rubriques de « ${session.organizationName} ». La colonne Code utilise uniquement des codes ASCII numériques (ex. 1000, 1020). Les cotisations CNPS et la taxe d'apprentissage sont affichées pour toutes les sociétés. ${
+        description={`Rubriques de « ${session.organizationName} ». La colonne Code utilise uniquement des codes ASCII numériques (ex. 1000, 1020). Les cotisations CNPS, la taxe d'apprentissage, la FPC, la CN et la rubrique Non soumise (indemnité de transport, acompte paie, assurance) sont affichées pour toutes les sociétés. ${
           canWrite
             ? "Modifiez code, libellé, formule et autres paramètres."
             : "Consultation seule."
@@ -72,23 +72,51 @@ export default async function PayrollItemsPage() {
                 </tr>
               </thead>
               <tbody>
-                {items.map((i) => (
-                  <Tr key={i.id} className={i.active ? undefined : "opacity-60"}>
-                    <Td className="font-mono text-xs">{i.code}</Td>
-                    <Td>{i.label}</Td>
-                    <Td>{itemTypeLabel(i)}</Td>
-                    <Td className="text-muted-foreground">{ITEM_CALC[i.calc]}</Td>
-                    <Td className="font-mono text-xs text-muted-foreground">
-                      {i.defaultFormula?.trim() || "—"}
-                    </Td>
-                    <Td className="num">{i.exemptCeiling ? formatFcfa(i.exemptCeiling) : "—"}</Td>
-                    <Td>
-                      <Badge tone={i.active ? "success" : "neutral"}>
-                        {i.active ? "Active" : "Inactive"}
-                      </Badge>
+                {items
+                  .filter((i) => !isNonSoumisePayrollItem(i))
+                  .map((i) => (
+                    <Tr key={i.id} className={i.active ? undefined : "opacity-60"}>
+                      <Td className="font-mono text-xs">{i.code}</Td>
+                      <Td>{i.label}</Td>
+                      <Td>{itemTypeLabel(i)}</Td>
+                      <Td className="text-muted-foreground">{ITEM_CALC[i.calc]}</Td>
+                      <Td className="font-mono text-xs text-muted-foreground">
+                        {i.defaultFormula?.trim() || "—"}
+                      </Td>
+                      <Td className="num">{i.exemptCeiling ? formatFcfa(i.exemptCeiling) : "—"}</Td>
+                      <Td>
+                        <Badge tone={i.active ? "success" : "neutral"}>
+                          {i.active ? "Active" : "Inactive"}
+                        </Badge>
+                      </Td>
+                    </Tr>
+                  ))}
+                {items.some((i) => isNonSoumisePayrollItem(i)) ? (
+                  <Tr className="hover:bg-transparent">
+                    <Td colSpan={7} className="bg-muted/60 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Non soumise
                     </Td>
                   </Tr>
-                ))}
+                ) : null}
+                {items
+                  .filter((i) => isNonSoumisePayrollItem(i))
+                  .map((i) => (
+                    <Tr key={i.id} className={i.active ? undefined : "opacity-60"}>
+                      <Td className="font-mono text-xs">{i.code}</Td>
+                      <Td>{i.label}</Td>
+                      <Td>{itemTypeLabel(i)}</Td>
+                      <Td className="text-muted-foreground">{ITEM_CALC[i.calc]}</Td>
+                      <Td className="font-mono text-xs text-muted-foreground">
+                        {i.defaultFormula?.trim() || "—"}
+                      </Td>
+                      <Td className="num">{i.exemptCeiling ? formatFcfa(i.exemptCeiling) : "—"}</Td>
+                      <Td>
+                        <Badge tone={i.active ? "success" : "neutral"}>
+                          {i.active ? "Active" : "Inactive"}
+                        </Badge>
+                      </Td>
+                    </Tr>
+                  ))}
               </tbody>
             </Table>
           </TableWrap>

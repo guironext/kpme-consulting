@@ -20,7 +20,7 @@ import { Input, Select } from "@/components/ui/form";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
 import { formatFcfa } from "@/lib/format";
-import { ITEM_CALC, ITEM_TYPE_OPTIONS, itemTypeLabel, itemTypeUi } from "@/lib/labels";
+import { ITEM_CALC, ITEM_TYPE_OPTIONS, isNonSoumisePayrollItem, itemTypeLabel, itemTypeUi } from "@/lib/labels";
 
 export type EditablePayrollItem = {
   id: string;
@@ -88,7 +88,7 @@ function ItemFields({
       <Field label="Libellé *" name="label" id={id("label")} className="sm:col-span-2">
         <Input id={id("label")} name="label" defaultValue={item?.label} required />
       </Field>
-      <Field label="Type" name="kind" id={id("kind")} hint="Gain, retenue, ou non soumis (hors ITS / CNPS).">
+      <Field label="Type" name="kind" id={id("kind")} hint="Gain, retenue, ou non soumise (hors ITS / CNPS).">
         <Select id={id("kind")} name="kind" required defaultValue={item ? itemTypeUi(item) : ""}>
           {ITEM_TYPE_OPTIONS.map((opt) => (
             <option key={opt.value || "empty"} value={opt.value}>
@@ -215,37 +215,10 @@ export function PayrollItemsManager({ items }: { items: EditablePayrollItem[] })
     ...new Set(items.map((i) => i.code.trim().toUpperCase()).filter(Boolean)),
   ].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   const codesListId = "payroll-item-codes-inline";
+  const submittedItems = items.filter((i) => !isNonSoumisePayrollItem(i));
+  const nonSoumiseItems = items.filter((i) => isNonSoumisePayrollItem(i));
 
-  return (
-    <div className="flex flex-col gap-6">
-      <datalist id={codesListId}>
-        {codeOptions.map((c) => (
-          <option key={c} value={c} />
-        ))}
-      </datalist>
-      <Card>
-        <CardHeader
-          title="Rubriques"
-          description="Colonne Code : codes ASCII numériques de PayrollItem (ex. 1000, 1020). Modifiez puis OK."
-        />
-        <TableWrap>
-          <Table>
-            <thead>
-              <tr>
-                <Th className="min-w-[9rem]">Code</Th>
-                <Th className="min-w-[14rem]">Libellé</Th>
-                <Th>Type</Th>
-                <Th className="min-w-[12rem]">Calcul</Th>
-                <Th className="min-w-[12rem]">Formule</Th>
-                <Th>Imposable</Th>
-                <Th>CNPS</Th>
-                <Th className="text-right">Exonéré jusqu&apos;à</Th>
-                <Th>État</Th>
-                <Th className="w-[1%] whitespace-nowrap text-right">Actions</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((i) => (
+  const renderItemRow = (i: EditablePayrollItem) => (
                 <Tr key={i.id} className={i.active ? undefined : "opacity-60"}>
                   <Td className="align-middle">
                     <ActionForm
@@ -367,7 +340,49 @@ export function PayrollItemsManager({ items }: { items: EditablePayrollItem[] })
                     </div>
                   </Td>
                 </Tr>
-              ))}
+  );
+
+  return (
+    <div className="flex flex-col gap-6">
+      <datalist id={codesListId}>
+        {codeOptions.map((c) => (
+          <option key={c} value={c} />
+        ))}
+      </datalist>
+      <Card>
+        <CardHeader
+          title="Rubriques"
+          description="Colonne Code : codes ASCII numériques de PayrollItem (ex. 1000, 1020). Modifiez puis OK."
+        />
+        <TableWrap>
+          <Table>
+            <thead>
+              <tr>
+                <Th className="min-w-[9rem]">Code</Th>
+                <Th className="min-w-[14rem]">Libellé</Th>
+                <Th>Type</Th>
+                <Th className="min-w-[12rem]">Calcul</Th>
+                <Th className="min-w-[12rem]">Formule</Th>
+                <Th>Imposable</Th>
+                <Th>CNPS</Th>
+                <Th className="text-right">Exonéré jusqu&apos;à</Th>
+                <Th>État</Th>
+                <Th className="w-[1%] whitespace-nowrap text-right">Actions</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {submittedItems.map(renderItemRow)}
+              {nonSoumiseItems.length > 0 ? (
+                <Tr className="hover:bg-transparent">
+                  <Td
+                    colSpan={10}
+                    className="bg-muted/60 text-xs font-semibold uppercase tracking-wide text-muted-foreground"
+                  >
+                    Non soumise
+                  </Td>
+                </Tr>
+              ) : null}
+              {nonSoumiseItems.map(renderItemRow)}
             </tbody>
           </Table>
         </TableWrap>

@@ -59,7 +59,7 @@ export const ITEM_TYPE_OPTIONS = [
   { value: "", label: "\u00a0" },
   { value: "GAIN", label: "Gain" },
   { value: "DEDUCTION", label: "Retenue" },
-  { value: "NON_SOUMIS", label: "Non soumis" },
+  { value: "NON_SOUMIS", label: "Non soumise" },
 ] as const;
 
 export type ItemTypeUi = "GAIN" | "DEDUCTION" | "NON_SOUMIS";
@@ -75,13 +75,55 @@ export function itemTypeUi(item: {
   return "GAIN";
 }
 
+function itemLabelKey(label: string): string {
+  return label
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+/** Transport, acompte, assurance and other hors ITS / CNPS lines. */
+export function isNonSoumisePayrollItem(item: {
+  code: string;
+  label: string;
+  kind: "GAIN" | "DEDUCTION";
+  taxable: boolean;
+  cnpsSubject: boolean;
+}): boolean {
+  if (itemTypeUi(item) === "NON_SOUMIS") return true;
+  const label = itemLabelKey(item.label);
+  if (/\bacompte\b/.test(label)) return true;
+  if (label === "assurance" || /^assurance\b/.test(label)) return true;
+  if (/indemnite de transport/.test(label) && (item.code === "5010" || item.code.startsWith("50"))) {
+    return true;
+  }
+  return false;
+}
+
 export function itemTypeLabel(item: {
+  code?: string;
+  label?: string;
   kind: "GAIN" | "DEDUCTION";
   taxable: boolean;
   cnpsSubject: boolean;
 }): string {
+  if (
+    item.code &&
+    item.label &&
+    isNonSoumisePayrollItem({
+      code: item.code,
+      label: item.label,
+      kind: item.kind,
+      taxable: item.taxable,
+      cnpsSubject: item.cnpsSubject,
+    })
+  ) {
+    return "Non soumise";
+  }
   const ui = itemTypeUi(item);
-  if (ui === "NON_SOUMIS") return "Non soumis";
+  if (ui === "NON_SOUMIS") return "Non soumise";
   return ITEM_KIND[ui];
 }
 

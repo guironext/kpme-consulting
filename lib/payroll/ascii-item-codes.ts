@@ -1,5 +1,9 @@
 import "server-only";
-import { DEFAULT_PAYROLL_ITEMS, STATUTORY_PAYROLL_ITEMS } from "@nova/payroll-engine";
+import {
+  DEFAULT_PAYROLL_ITEMS,
+  NON_SOUMISE_PAYROLL_ITEMS,
+  STATUTORY_PAYROLL_ITEMS,
+} from "@nova/payroll-engine";
 import { db } from "@/lib/db";
 import {
   rewriteFormulaCode,
@@ -41,6 +45,7 @@ const STATUTORY_LETTER_CODES = new Set([
   "CNPS_AT",
   "CNPS_RETRAITE_P",
   "TAXE_APPRENTISSAGE",
+  "FDFP",
 ]);
 
 function labelKey(label: string): string {
@@ -65,6 +70,53 @@ function isCnpsItem(item: { code: string; label: string }, code: string): boolea
 
 function isApprenticeshipItem(item: { code: string; label: string }): boolean {
   return item.code === "TAXE_APPRENTISSAGE" || item.code === "2040" || /apprentissage/.test(labelKey(item.label));
+}
+
+function isFpcItem(item: { code: string; label: string }): boolean {
+  const label = labelKey(item.label);
+  return (
+    item.code === "FDFP" ||
+    item.code === "2021" ||
+    /\bfpc\b/.test(label) ||
+    /\bfdfp\b/.test(label) ||
+    /formation professionnelle/.test(label)
+  );
+}
+
+function isCnItem(item: { code: string; label: string }): boolean {
+  const label = labelKey(item.label);
+  return (
+    item.code === "2022" ||
+    /contribution national/.test(label) ||
+    label === "cn" ||
+    /^cn /.test(label)
+  );
+}
+
+function firstFreeCode(items: Array<{ code: string }>, preferred: string, fallback: string): string {
+  if (!items.some((i) => i.code === preferred)) return preferred;
+  if (!items.some((i) => i.code === fallback)) return fallback;
+  const used = new Set(items.map((i) => i.code));
+  for (let n = Number(fallback) + 1; n < Number(fallback) + 50; n += 1) {
+    const code = String(n);
+    if (!used.has(code)) return code;
+  }
+  return fallback;
+}
+
+function isTransportAllowance(item: { code: string; label: string; kind?: string }): boolean {
+  const label = labelKey(item.label);
+  if (!/indemnite de transport/.test(label) && label !== "transport") return false;
+  return item.code === "5010" || item.code.startsWith("50");
+}
+
+function isAcompteItem(item: { label: string }): boolean {
+  return /\bacompte\b/.test(labelKey(item.label));
+}
+
+function isAssuranceItem(item: { label: string }): boolean {
+  const label = labelKey(item.label);
+  return label === "assurance" || /^assurance\b/.test(label);
 }
 
 const ASCII_CODE = /^\d{1,10}$/;
@@ -144,11 +196,61 @@ async function remapPayslipLegacyCodes(organizationId: string): Promise<void> {
  * Renames legacy letter codes, merges clashes, rewrites bulletin lines, and
  * inserts any missing default rubriques.
  */
-async function ensureStatutoryPayrollItems(organizationId: string): Promise<void> {
-  let items = await db.payrollItem.findMany({
+async function loadPayrollItemRefs(organizationId: string) {
+  return db.payrollItem.findMany({
     where: { organizationId },
-    select: { id: true, code: true, label: true },
+    select: { id: true, code: true, label: true, kind: true, taxable: true, cnpsSubject: true },
   });
+}
+
+async function ensureNonSoumisePayrollItems(organizationId: string): Promise<void> {
+  let items = await loadPayrollItemRefs(organizationId);
+
+  const transportRows = items.filter((i) => i.kind === "GAIN" && isTransportAllowance(i));
+  for (const row of transportRows) {
+    if (row.taxable || row.cnpsSubject) {
+      await db.payrollItem.update({
+        where: { id: row.id },
+        data: { taxable: false, cnpsSubject: false },
+      });
+    }
+  }
+
+  items = await loadPayrollItemRefs(organizationId);
+  const missing = NON_SOUMISE_PAYROLL_ITEMS.filter((def) => {
+    if (def.code === "5030") return !items.some((i) => i.kind === "GAIN" && isTransportAllowance(i));
+    if (def.code === "5040") return !items.some((i) => isAcompteItem(i));
+    if (def.code === "5060") return !items.some((i) => isAssuranceItem(i));
+    return !items.some((i) => i.code === def.code);
+  }).map((def) => {
+    if (def.code === "5030") return { ...def, code: firstFreeCode(items, "5030", "5130") };
+    if (def.code === "5040") return { ...def, code: firstFreeCode(items, "5040", "5140") };
+    if (def.code === "5060") return { ...def, code: firstFreeCode(items, "5060", "5160") };
+    return def;
+  });
+
+  if (missing.length === 0) return;
+
+  await db.payrollItem.createMany({
+    skipDuplicates: true,
+    data: missing.map((i) => ({
+      organizationId,
+      code: i.code,
+      label: i.label,
+      description: i.description,
+      kind: i.kind,
+      calc: i.calc,
+      taxable: i.taxable,
+      cnpsSubject: i.cnpsSubject,
+      exemptCeiling: i.exemptCeiling != null ? String(i.exemptCeiling) : null,
+      inKind: i.inKind ?? false,
+      sortOrder: i.sortOrder ?? 50,
+    })),
+  });
+}
+
+async function ensureStatutoryPayrollItems(organizationId: string): Promise<void> {
+  let items = await loadPayrollItemRefs(organizationId);
 
   const apprenticeshipLetter = items.find((i) => i.code.toUpperCase() === "TAXE_APPRENTISSAGE");
   if (apprenticeshipLetter) {
@@ -168,38 +270,60 @@ async function ensureStatutoryPayrollItems(organizationId: string): Promise<void
         });
       }
     }
-    items = await db.payrollItem.findMany({
-      where: { organizationId },
-      select: { id: true, code: true, label: true },
-    });
+    items = await loadPayrollItemRefs(organizationId);
+  }
+
+  const fdfpLetter = items.find((i) => i.code.toUpperCase() === "FDFP");
+  if (fdfpLetter) {
+    const existingFpc = items.find((i) => i.id !== fdfpLetter.id && isFpcItem(i));
+    if (existingFpc) {
+      await mergePayrollItemInto(fdfpLetter.id, existingFpc.id);
+    } else {
+      const targetCode = firstFreeCode(items, "2021", "2041");
+      if (!items.some((i) => i.code === targetCode)) {
+        await db.payrollItem.update({
+          where: { id: fdfpLetter.id },
+          data: { code: targetCode },
+        });
+      }
+    }
+    items = await loadPayrollItemRefs(organizationId);
   }
 
   const missing = STATUTORY_PAYROLL_ITEMS.filter((def) => {
     if (def.code === "2040") return !items.some((i) => isApprenticeshipItem(i));
+    if (def.code === "2021") return !items.some((i) => isFpcItem(i));
+    if (def.code === "2022") return !items.some((i) => isCnItem(i));
     return !items.some((i) => isCnpsItem(i, def.code));
   }).map((def) => {
-    if (def.code !== "2040") return def;
-    const taxCode = items.some((i) => i.code === "2020") ? "2040" : "2020";
-    return { ...def, code: taxCode };
+    if (def.code === "2040") {
+      const taxCode = items.some((i) => i.code === "2020") ? "2040" : "2020";
+      return { ...def, code: taxCode };
+    }
+    if (def.code === "2021") return { ...def, code: firstFreeCode(items, "2021", "2041") };
+    if (def.code === "2022") return { ...def, code: firstFreeCode(items, "2022", "2042") };
+    return def;
   });
 
-  if (missing.length === 0) return;
+  if (missing.length > 0) {
+    await db.payrollItem.createMany({
+      skipDuplicates: true,
+      data: missing.map((i) => ({
+        organizationId,
+        code: i.code,
+        label: i.label,
+        description: i.description,
+        kind: i.kind,
+        calc: i.calc,
+        taxable: i.taxable,
+        cnpsSubject: i.cnpsSubject,
+        inKind: i.inKind ?? false,
+        sortOrder: i.sortOrder ?? 50,
+      })),
+    });
+  }
 
-  await db.payrollItem.createMany({
-    skipDuplicates: true,
-    data: missing.map((i) => ({
-      organizationId,
-      code: i.code,
-      label: i.label,
-      description: i.description,
-      kind: i.kind,
-      calc: i.calc,
-      taxable: i.taxable,
-      cnpsSubject: i.cnpsSubject,
-      inKind: i.inKind ?? false,
-      sortOrder: i.sortOrder ?? 50,
-    })),
-  });
+  await ensureNonSoumisePayrollItems(organizationId);
 }
 
 export async function ensureAsciiPayrollItemCodes(organizationId: string): Promise<void> {
