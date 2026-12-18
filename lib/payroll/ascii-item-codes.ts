@@ -1,5 +1,5 @@
 import "server-only";
-import { DEFAULT_PAYROLL_ITEMS } from "@nova/payroll-engine";
+import { DEFAULT_PAYROLL_ITEMS, STATUTORY_PAYROLL_ITEMS } from "@nova/payroll-engine";
 import { db } from "@/lib/db";
 import {
   rewriteFormulaCode,
@@ -27,7 +27,45 @@ export const LEGACY_PAYROLL_ITEM_CODES: Record<string, string> = {
   AVANCE: "2010",
   PRET: "2020",
   SAISIE: "2030",
+  CNPS_RETRAITE_S: "3030",
+  CNPS_PF: "3031",
+  CNPS_MAT: "3032",
+  CNPS_AT: "3033",
+  CNPS_RETRAITE_P: "3034",
 };
+
+const STATUTORY_LETTER_CODES = new Set([
+  "CNPS_RETRAITE_S",
+  "CNPS_PF",
+  "CNPS_MAT",
+  "CNPS_AT",
+  "CNPS_RETRAITE_P",
+  "TAXE_APPRENTISSAGE",
+]);
+
+function labelKey(label: string): string {
+  return label
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function isCnpsItem(item: { code: string; label: string }, code: string): boolean {
+  if (item.code === code) return true;
+  const label = labelKey(item.label);
+  if (code === "3030") return /retraite/.test(label) && /salarial/.test(label);
+  if (code === "3031") return /prestation/.test(label) && /familial/.test(label);
+  if (code === "3032") return /maternite/.test(label);
+  if (code === "3033") return /accident/.test(label);
+  if (code === "3034") return /retraite/.test(label) && /patronal/.test(label);
+  return false;
+}
+
+function isApprenticeshipItem(item: { code: string; label: string }): boolean {
+  return item.code === "TAXE_APPRENTISSAGE" || item.code === "2040" || /apprentissage/.test(labelKey(item.label));
+}
 
 const ASCII_CODE = /^\d{1,10}$/;
 
@@ -106,8 +144,69 @@ async function remapPayslipLegacyCodes(organizationId: string): Promise<void> {
  * Renames legacy letter codes, merges clashes, rewrites bulletin lines, and
  * inserts any missing default rubriques.
  */
+async function ensureStatutoryPayrollItems(organizationId: string): Promise<void> {
+  let items = await db.payrollItem.findMany({
+    where: { organizationId },
+    select: { id: true, code: true, label: true },
+  });
+
+  const apprenticeshipLetter = items.find((i) => i.code.toUpperCase() === "TAXE_APPRENTISSAGE");
+  if (apprenticeshipLetter) {
+    const existingTax = items.find((i) => i.id !== apprenticeshipLetter.id && isApprenticeshipItem(i));
+    if (existingTax) {
+      await mergePayrollItemInto(apprenticeshipLetter.id, existingTax.id);
+    } else {
+      const targetCode = items.some((i) => i.code === "2020" && isApprenticeshipItem(i))
+        ? "2020"
+        : items.some((i) => i.code === "2020")
+          ? "2040"
+          : "2020";
+      if (!items.some((i) => i.code === targetCode)) {
+        await db.payrollItem.update({
+          where: { id: apprenticeshipLetter.id },
+          data: { code: targetCode },
+        });
+      }
+    }
+    items = await db.payrollItem.findMany({
+      where: { organizationId },
+      select: { id: true, code: true, label: true },
+    });
+  }
+
+  const missing = STATUTORY_PAYROLL_ITEMS.filter((def) => {
+    if (def.code === "2040") return !items.some((i) => isApprenticeshipItem(i));
+    return !items.some((i) => isCnpsItem(i, def.code));
+  }).map((def) => {
+    if (def.code !== "2040") return def;
+    const taxCode = items.some((i) => i.code === "2020") ? "2040" : "2020";
+    return { ...def, code: taxCode };
+  });
+
+  if (missing.length === 0) return;
+
+  await db.payrollItem.createMany({
+    skipDuplicates: true,
+    data: missing.map((i) => ({
+      organizationId,
+      code: i.code,
+      label: i.label,
+      description: i.description,
+      kind: i.kind,
+      calc: i.calc,
+      taxable: i.taxable,
+      cnpsSubject: i.cnpsSubject,
+      inKind: i.inKind ?? false,
+      sortOrder: i.sortOrder ?? 50,
+    })),
+  });
+}
+
 export async function ensureAsciiPayrollItemCodes(organizationId: string): Promise<void> {
-  if (ensuredOrganizations.has(organizationId)) return;
+  if (ensuredOrganizations.has(organizationId)) {
+    await ensureStatutoryPayrollItems(organizationId);
+    return;
+  }
 
   const items = await db.payrollItem.findMany({
     where: { organizationId },
@@ -125,7 +224,8 @@ export async function ensureAsciiPayrollItemCodes(organizationId: string): Promi
         clash.label.trim().toLowerCase() === item.label.trim().toLowerCase() ||
         item.code.toUpperCase() === "SALAIRE_BASE" ||
         item.code.toUpperCase() === "SALAIRE_CATEGORIEL" ||
-        item.code.toUpperCase() === "PRIME_ANCIENNETE";
+        item.code.toUpperCase() === "PRIME_ANCIENNETE" ||
+        STATUTORY_LETTER_CODES.has(item.code.toUpperCase());
       // Keep both rows when the numeric code already belongs to another rubrique
       // (custom Sage plans often reuse 1010 / 1020 / 1031 for different lines).
       if (!sameRubrique) continue;
@@ -190,6 +290,8 @@ export async function ensureAsciiPayrollItemCodes(organizationId: string): Promi
       })),
     });
   }
+
+  await ensureStatutoryPayrollItems(organizationId);
 
   const leftoverLetters = (
     await db.payrollItem.findMany({

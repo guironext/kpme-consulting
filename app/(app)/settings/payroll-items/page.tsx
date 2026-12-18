@@ -48,7 +48,7 @@ export default async function PayrollItemsPage() {
     <>
       <PageHeader
         title="Plan de paie"
-        description={`Rubriques de « ${session.organizationName} ». La colonne Code utilise uniquement des codes ASCII numériques (ex. 1000, 1020). ${
+        description={`Rubriques de « ${session.organizationName} ». La colonne Code utilise uniquement des codes ASCII numériques (ex. 1000, 1020). Les cotisations CNPS et la taxe d'apprentissage sont affichées pour toutes les sociétés. ${
           canWrite
             ? "Modifiez code, libellé, formule et autres paramètres."
             : "Consultation seule."

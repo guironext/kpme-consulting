@@ -115,4 +115,15 @@ export const DEFAULT_PAYROLL_ITEMS: Array<
   { code: "2010", label: "Remboursement d'avance sur salaire", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 80 },
   { code: "2020", label: "Remboursement de prêt", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 81 },
   { code: "2030", label: "Saisie / retenue sur salaire", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 82 },
+  { code: "3030", label: "CNPS – Retraite (part salariale)", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 90, description: "Cotisation CNPS retraite salariale, calculée automatiquement sur le bulletin." },
+  { code: "3031", label: "CNPS – Prestations familiales", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 91, description: "Cotisation CNPS prestations familiales (part patronale), calculée automatiquement." },
+  { code: "3032", label: "CNPS – Maternité", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 92, description: "Cotisation CNPS maternité (part patronale), calculée automatiquement." },
+  { code: "3033", label: "CNPS – Accidents du travail", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 93, description: "Cotisation CNPS accidents du travail (part patronale), calculée automatiquement." },
+  { code: "3034", label: "CNPS – Retraite (part patronale)", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 94, description: "Cotisation CNPS retraite patronale, calculée automatiquement sur le bulletin." },
+  { code: "2040", label: "Taxe d'apprentissage", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 95, description: "Taxe d'apprentissage patronale, calculée automatiquement sur le bulletin." },
 ];
+
+/** CNPS and apprenticeship-tax rubriques shown on every company plan de paie. */
+export const STATUTORY_PAYROLL_ITEMS = DEFAULT_PAYROLL_ITEMS.filter((i) =>
+  ["3030", "3031", "3032", "3033", "3034", "2040"].includes(i.code),
+);
