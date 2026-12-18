@@ -59,7 +59,7 @@ export const ITEM_TYPE_OPTIONS = [
   { value: "", label: "\u00a0" },
   { value: "GAIN", label: "Gain" },
   { value: "DEDUCTION", label: "Retenue" },
-  { value: "NON_SOUMIS", label: "Non soumise" },
+  { value: "NON_SOUMIS", label: "Non imposable" },
 ] as const;
 
 export type ItemTypeUi = "GAIN" | "DEDUCTION" | "NON_SOUMIS";
@@ -120,10 +120,10 @@ export function itemTypeLabel(item: {
       cnpsSubject: item.cnpsSubject,
     })
   ) {
-    return "Non soumise";
+    return "Non imposable";
   }
   const ui = itemTypeUi(item);
-  if (ui === "NON_SOUMIS") return "Non soumise";
+  if (ui === "NON_SOUMIS") return "Non imposable";
   return ITEM_KIND[ui];
 }
 

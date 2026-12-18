@@ -99,7 +99,7 @@ export const DEFAULT_PAYROLL_ITEMS: Array<
 > = [
   { code: "1000", label: "Salaire catégoriel", kind: "GAIN", calc: "AMOUNT", taxable: true, cnpsSubject: true, sortOrder: 1, description: "Repris automatiquement depuis le contrat (ligne système 1000)." },
   { code: "1020", label: "Prime d'ancienneté", kind: "GAIN", calc: "AMOUNT", taxable: true, cnpsSubject: true, sortOrder: 2, description: "Calculée automatiquement selon l'ancienneté (ligne système 1020)." },
-  { code: "5010", label: "Indemnité de transport", kind: "GAIN", calc: "AMOUNT", taxable: false, cnpsSubject: false, exemptCeiling: "30000", sortOrder: 30, recurring: true, description: "Rubrique non soumise : hors ITS et hors CNPS." },
+  { code: "5010", label: "Indemnité de transport", kind: "GAIN", calc: "AMOUNT", taxable: false, cnpsSubject: false, exemptCeiling: "30000", sortOrder: 30, recurring: true, description: "Rubrique non imposable : hors ITS et hors CNPS." },
   { code: "1101", label: "Indemnité de logement", kind: "GAIN", calc: "AMOUNT", taxable: true, cnpsSubject: true, sortOrder: 31, recurring: true },
   { code: "1102", label: "Prime de responsabilité", kind: "GAIN", calc: "AMOUNT", taxable: true, cnpsSubject: true, sortOrder: 32, recurring: true },
   { code: "1103", label: "Prime de rendement", kind: "GAIN", calc: "AMOUNT", taxable: true, cnpsSubject: true, sortOrder: 33 },
@@ -107,8 +107,8 @@ export const DEFAULT_PAYROLL_ITEMS: Array<
   { code: "1105", label: "Commissions", kind: "GAIN", calc: "AMOUNT", taxable: true, cnpsSubject: true, sortOrder: 35 },
   { code: "1106", label: "Avantage en nature", kind: "GAIN", calc: "AMOUNT", taxable: true, cnpsSubject: true, inKind: true, sortOrder: 36, recurring: true, description: "Inclus dans le brut puis déduit du net à payer." },
   { code: "1107", label: "Remboursement de frais", kind: "GAIN", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 37 },
-  { code: "5040", label: "Acompte paie", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 83, description: "Rubrique non soumise : acompte déjà versé, retenu sur le net." },
-  { code: "5060", label: "Assurance", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 84, description: "Rubrique non soumise : retenue d'assurance sur le net." },
+  { code: "5040", label: "Acompte paie", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 83, description: "Rubrique non imposable : acompte déjà versé, retenu sur le net." },
+  { code: "5060", label: "Assurance", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 84, description: "Rubrique non imposable : retenue d'assurance sur le net." },
   { code: "1019", label: "Heures supplémentaires à 15 %", kind: "GAIN", calc: "OVERTIME", overtimeCoefficient: "0.15", taxable: true, cnpsSubject: true, sortOrder: 20 },
   { code: "1031", label: "Heures supplémentaires à 50 %", kind: "GAIN", calc: "OVERTIME", overtimeCoefficient: "0.5", taxable: true, cnpsSubject: true, sortOrder: 21 },
   { code: "1032", label: "Heures supplémentaires à 75 % (nuit, dimanche, férié)", kind: "GAIN", calc: "OVERTIME", overtimeCoefficient: "0.75", taxable: true, cnpsSubject: true, sortOrder: 22 },
@@ -132,11 +132,11 @@ export const STATUTORY_PAYROLL_ITEMS = DEFAULT_PAYROLL_ITEMS.filter((i) =>
   ["3030", "3031", "3032", "3033", "3034", "2040", "2021", "2022"].includes(i.code),
 );
 
-/** Non-soumise lines shown on every company plan de paie. */
+/** Non-imposable lines shown on every company plan de paie. */
 export const NON_SOUMISE_PAYROLL_ITEMS: Array<
   PayrollItemDef & { description?: string; recurring?: boolean }
 > = [
-  { code: "5030", label: "Indemnité de transport", kind: "GAIN", calc: "AMOUNT", taxable: false, cnpsSubject: false, exemptCeiling: "30000", sortOrder: 38, recurring: true, description: "Rubrique non soumise : indemnité de transport, hors ITS et hors CNPS." },
-  { code: "5040", label: "Acompte paie", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 83, description: "Rubrique non soumise : acompte déjà versé, retenu sur le net." },
-  { code: "5060", label: "Assurance", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 84, description: "Rubrique non soumise : retenue d'assurance sur le net." },
+  { code: "5030", label: "Indemnité de transport", kind: "GAIN", calc: "AMOUNT", taxable: false, cnpsSubject: false, exemptCeiling: "30000", sortOrder: 38, recurring: true, description: "Rubrique non imposable : indemnité de transport, hors ITS et hors CNPS." },
+  { code: "5040", label: "Acompte paie", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 83, description: "Rubrique non imposable : acompte déjà versé, retenu sur le net." },
+  { code: "5060", label: "Assurance", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 84, description: "Rubrique non imposable : retenue d'assurance sur le net." },
 ];

@@ -48,7 +48,7 @@ export default async function PayrollItemsPage() {
     <>
       <PageHeader
         title="Plan de paie"
-        description={`Rubriques de « ${session.organizationName} ». La colonne Code utilise uniquement des codes ASCII numériques (ex. 1000, 1020). Les cotisations CNPS, la taxe d'apprentissage, la FPC, la CN et la rubrique Non soumise (indemnité de transport, acompte paie, assurance) sont affichées pour toutes les sociétés. ${
+        description={`Rubriques de « ${session.organizationName} ». La colonne Code utilise uniquement des codes ASCII numériques (ex. 1000, 1020). Les cotisations CNPS, la taxe d'apprentissage, la FPC, la CN et la rubrique Non imposable (indemnité de transport, acompte paie, assurance) sont affichées pour toutes les sociétés. ${
           canWrite
             ? "Modifiez code, libellé, formule et autres paramètres."
             : "Consultation seule."
@@ -94,7 +94,7 @@ export default async function PayrollItemsPage() {
                 {items.some((i) => isNonSoumisePayrollItem(i)) ? (
                   <Tr className="hover:bg-transparent">
                     <Td colSpan={7} className="bg-muted/60 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                      Non soumise
+                      Non imposable
                     </Td>
                   </Tr>
                 ) : null}

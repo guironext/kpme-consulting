@@ -88,7 +88,7 @@ function ItemFields({
       <Field label="Libellé *" name="label" id={id("label")} className="sm:col-span-2">
         <Input id={id("label")} name="label" defaultValue={item?.label} required />
       </Field>
-      <Field label="Type" name="kind" id={id("kind")} hint="Gain, retenue, ou non soumise (hors ITS / CNPS).">
+      <Field label="Type" name="kind" id={id("kind")} hint="Gain, retenue, ou non imposable (hors ITS / CNPS).">
         <Select id={id("kind")} name="kind" required defaultValue={item ? itemTypeUi(item) : ""}>
           {ITEM_TYPE_OPTIONS.map((opt) => (
             <option key={opt.value || "empty"} value={opt.value}>
@@ -378,7 +378,7 @@ export function PayrollItemsManager({ items }: { items: EditablePayrollItem[] })
                     colSpan={10}
                     className="bg-muted/60 text-xs font-semibold uppercase tracking-wide text-muted-foreground"
                   >
-                    Non soumise
+                    Non imposable
                   </Td>
                 </Tr>
               ) : null}
