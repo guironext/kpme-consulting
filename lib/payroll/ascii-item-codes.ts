@@ -121,6 +121,14 @@ export async function ensureAsciiPayrollItemCodes(organizationId: string): Promi
 
     const clash = byCode.get(next);
     if (clash && clash.id !== item.id) {
+      const sameRubrique =
+        clash.label.trim().toLowerCase() === item.label.trim().toLowerCase() ||
+        item.code.toUpperCase() === "SALAIRE_BASE" ||
+        item.code.toUpperCase() === "SALAIRE_CATEGORIEL" ||
+        item.code.toUpperCase() === "PRIME_ANCIENNETE";
+      // Keep both rows when the numeric code already belongs to another rubrique
+      // (custom Sage plans often reuse 1010 / 1020 / 1031 for different lines).
+      if (!sameRubrique) continue;
       await mergePayrollItemInto(item.id, clash.id);
       byCode.delete(item.code.toUpperCase());
       await syncPayrollItemToOpenPayslips({
@@ -157,7 +165,11 @@ export async function ensureAsciiPayrollItemCodes(organizationId: string): Promi
     ).map((i) => i.code),
   );
 
-  const missing = DEFAULT_PAYROLL_ITEMS.filter((i) => !existing.has(i.code));
+  const missing = (
+    existing.size === 0
+      ? DEFAULT_PAYROLL_ITEMS
+      : DEFAULT_PAYROLL_ITEMS.filter((i) => i.code === "1000" || i.code === "1020")
+  ).filter((i) => !existing.has(i.code));
   if (missing.length > 0) {
     await db.payrollItem.createMany({
       skipDuplicates: true,
