@@ -1,5 +1,6 @@
 import "server-only";
 import { db, INTERACTIVE_TX } from "@/lib/db";
+import { isNonImposablePayslipLine, type PayrollPlanItemRef } from "@/lib/labels";
 import {
   evaluateLineFormula,
   FormulaError,
@@ -150,7 +151,11 @@ export async function ensurePayslipFormulas(opts: {
   });
   if (dirty.length === 0) return prepared;
 
-  const nextTotals = totalsFromLines(prepared);
+  const planItems = await db.payrollItem.findMany({
+    where: { organizationId: opts.organizationId },
+    select: { code: true, label: true, kind: true, taxable: true, cnpsSubject: true, active: true },
+  });
+  const nextTotals = totalsFromLines(prepared, planItems);
   const amountsChanged =
     Number(nextTotals.netPay) !== Number(opts.current.netPay) ||
     Number(nextTotals.gross) !== Number(opts.current.gross);
@@ -251,11 +256,37 @@ export function applyFormulasToLines<T extends LineForFormula>(
   return working;
 }
 
-/** Recompute money totals that are pure sums of line sections. */
-export function totalsFromLines(lines: Array<{ section: string; amount: string | number }>) {
-  const sum = (section: string) =>
-    lines.filter((l) => l.section === section).reduce((acc, l) => acc + Number(l.amount), 0);
-  const gross = sum("EARNING");
+type TotalLine = {
+  section: string;
+  amount: string | number;
+  code?: string;
+  label?: string;
+};
+
+function lineIsNonImposable(line: TotalLine, planItems: ReadonlyArray<PayrollPlanItemRef>): boolean {
+  if (!line.code || !line.label) return false;
+  return isNonImposablePayslipLine(
+    { code: line.code, label: line.label, section: line.section },
+    planItems,
+  );
+}
+
+/**
+ * Recompute bulletin totals.
+ * Non-imposable gains are excluded from the brut and added to the net à payer.
+ * Non-imposable deductions stay out of the brut and reduce the net à payer.
+ */
+export function totalsFromLines(
+  lines: TotalLine[],
+  planItems: ReadonlyArray<PayrollPlanItemRef> = [],
+) {
+  const sum = (section: string, predicate: (line: TotalLine) => boolean = () => true) =>
+    lines
+      .filter((line) => line.section === section && predicate(line))
+      .reduce((acc, line) => acc + Number(line.amount), 0);
+  const nonImposable = (line: TotalLine) => lineIsNonImposable(line, planItems);
+  const gross = sum("EARNING", (line) => !nonImposable(line));
+  const nonImposablePay = sum("EARNING", nonImposable);
   const employeeContributions = sum("EMPLOYEE_CONTRIBUTION");
   const its = sum("TAX");
   const deductions = sum("DEDUCTION");
@@ -268,7 +299,7 @@ export function totalsFromLines(lines: Array<{ section: string; amount: string |
     deductions,
     employerContributions,
     employerTaxes,
-    netPay: gross - employeeContributions - its - deductions,
-    employerCost: gross + employerContributions + employerTaxes,
+    netPay: gross - employeeContributions - its - deductions + nonImposablePay,
+    employerCost: gross + nonImposablePay + employerContributions + employerTaxes,
   };
 }

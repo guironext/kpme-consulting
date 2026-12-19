@@ -27,6 +27,7 @@ import {
   ensurePayslipNonImposableLines,
   NON_IMPOSABLE_READY,
 } from "@/lib/payroll/non-imposable-lines";
+import { recomputePayslipTotals } from "@/lib/payroll/payslip-totals";
 import { loadRules, periodBounds } from "@/lib/payroll/service";
 
 /** Auth + DB reads: Instant Navigations would flag every hop under the shell. */
@@ -101,6 +102,15 @@ export default async function PayslipPage({
       include: { lines: { orderBy: { sortOrder: "asc" } }, period: true },
     });
     if (refreshed) payslip = refreshed;
+  }
+
+  // Non-imposable gains stay on the bulletin and on the net à payer, outside the brut.
+  if (await recomputePayslipTotals(session.organizationId, payslip.id)) {
+    const recomputed = await db.payslip.findFirst({
+      where: { id: payslipId, periodId, organizationId: session.organizationId },
+      include: { lines: { orderBy: { sortOrder: "asc" } }, period: true },
+    });
+    if (recomputed) payslip = recomputed;
   }
 
   const snapshot = payslip.employeeSnapshot as Record<string, string | null>;

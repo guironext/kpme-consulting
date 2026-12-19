@@ -16,7 +16,7 @@ import {
   calculatePeriod,
   type IssuablePayslipType,
 } from "@/lib/payroll/service";
-import { syncFormulasAcrossUserCompanies } from "@/lib/payroll/formula-catalog";
+import { syncFormulasAcrossUserCompanies, totalsFromLines } from "@/lib/payroll/formula-catalog";
 import {
   evaluateLineFormula,
   FormulaError,
@@ -511,17 +511,27 @@ export async function updatePayslipLines(
       }
 
       const lines = await tx.payslipLine.findMany({ where: { payslipId: payslip.id } });
-      const sumSection = (section: (typeof lines)[number]["section"]) =>
-        lines.filter((l) => l.section === section).reduce((acc, l) => acc + Number(l.amount), 0);
-
-      const gross = sumSection("EARNING");
-      const employeeContributions = sumSection("EMPLOYEE_CONTRIBUTION");
-      const its = sumSection("TAX");
-      const deductions = sumSection("DEDUCTION");
-      const employerContributions = sumSection("EMPLOYER_CONTRIBUTION");
-      const employerTaxes = sumSection("EMPLOYER_TAX");
-      const netPay = gross - employeeContributions - its - deductions;
-      const employerCost = gross + employerContributions + employerTaxes;
+      const planItems = await tx.payrollItem.findMany({
+        where: { organizationId: orgId },
+        select: { code: true, label: true, kind: true, taxable: true, cnpsSubject: true, active: true },
+      });
+      const totals = totalsFromLines(
+        lines.map((line) => ({
+          code: line.code,
+          label: line.label,
+          section: line.section,
+          amount: line.amount.toString(),
+        })),
+        planItems,
+      );
+      const gross = totals.gross;
+      const employeeContributions = totals.employeeContributions;
+      const its = totals.its;
+      const deductions = totals.deductions;
+      const employerContributions = totals.employerContributions;
+      const employerTaxes = totals.employerTaxes;
+      const netPay = totals.netPay;
+      const employerCost = totals.employerCost;
 
       const prevWarnings = (payslip.warnings as Array<{ code: string; message: string }>) ?? [];
       const warnings = [

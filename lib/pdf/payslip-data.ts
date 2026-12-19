@@ -7,6 +7,7 @@ import { isNonImposablePayslipLine, type PayrollPlanItemRef } from "@/lib/labels
 import { loadLeaveCounterBook } from "@/lib/payroll/leave-counters";
 import { ensurePayslipNationalContribution } from "@/lib/payroll/national-contribution";
 import { ensurePayslipNonImposableLines } from "@/lib/payroll/non-imposable-lines";
+import { recomputePayslipTotals } from "@/lib/payroll/payslip-totals";
 import { periodBounds } from "@/lib/payroll/service";
 import type { PayslipPdfData } from "./payslip-document";
 
@@ -67,14 +68,16 @@ export async function loadPayslipsForPdf(where: Prisma.PayslipWhereInput, organi
   for (const row of yearPayslips) {
     await ensurePayslipNationalContribution(organizationId, row.id);
   }
-  if (yearPayslips.length > 0) {
-    const refreshed = await db.payslip.findMany({
-      where: { ...where, organizationId },
-      include: { lines: { orderBy: { sortOrder: "asc" } }, period: true },
-      orderBy: { number: "asc" },
-    });
-    if (refreshed.length > 0) payslipsWithLines = refreshed;
+  const totalIds = new Set([...payslipsWithLines.map((row) => row.id), ...yearPayslips.map((row) => row.id)]);
+  for (const id of totalIds) {
+    await recomputePayslipTotals(organizationId, id);
   }
+  const refreshed = await db.payslip.findMany({
+    where: { ...where, organizationId },
+    include: { lines: { orderBy: { sortOrder: "asc" } }, period: true },
+    orderBy: { number: "asc" },
+  });
+  if (refreshed.length > 0) payslipsWithLines = refreshed;
 
   const [employees, leaveBook, ytdRows, planRows] = await Promise.all([
     db.employee.findMany({

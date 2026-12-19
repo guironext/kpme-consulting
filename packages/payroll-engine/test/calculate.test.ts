@@ -60,7 +60,7 @@ describe("calculate – reference case A (300 000, 3 ans, transport)", () => {
   });
 
   it("computes the gross and the social/tax bases", () => {
-    expect(result.totals.gross.toString()).toBe("334000"); // 300000 + 9000 + 25000
+    expect(result.totals.gross.toString()).toBe("309000"); // 300000 + 9000; transport stays off the brut
     expect(result.totals.cnpsBase.toString()).toBe("309000"); // transport excluded
     expect(result.totals.taxableGross.toString()).toBe("309000"); // transport exempt (<= 30000)
   });
@@ -77,7 +77,7 @@ describe("calculate – reference case A (300 000, 3 ans, transport)", () => {
   });
 
   it("computes the net pay", () => {
-    // 334000 - 19467 - 500 - 27912
+    // 309000 - 19467 - 500 - 27912 + 25000 transport
     expect(result.totals.netPay.toString()).toBe("286121");
   });
 

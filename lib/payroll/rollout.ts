@@ -3,8 +3,10 @@ import { db } from "@/lib/db";
 import { ensureAsciiPayrollItemCodes } from "@/lib/payroll/ascii-item-codes";
 import { ensureNationalContributionRule, ensurePayslipNationalContribution } from "@/lib/payroll/national-contribution";
 import { ensurePayslipNonImposableLines } from "@/lib/payroll/non-imposable-lines";
+import { recomputeOrganizationPayslipTotals } from "@/lib/payroll/payslip-totals";
 
 const rolledOut = new Set<string>();
+const totalsAligned = new Set<string>();
 let allOrganizationsRollout: Promise<void> | null = null;
 
 async function ensurePaidLeaveType(organizationId: string): Promise<void> {
@@ -38,20 +40,26 @@ async function ensurePaidLeaveType(organizationId: string): Promise<void> {
  * including non-imposable lines even when the amount is 0.
  */
 export async function ensurePayrollRollout(organizationId: string): Promise<void> {
-  if (rolledOut.has(organizationId)) return;
-  await ensureAsciiPayrollItemCodes(organizationId);
-  await ensureNationalContributionRule(organizationId);
-  await ensurePaidLeaveType(organizationId);
+  if (!rolledOut.has(organizationId)) {
+    await ensureAsciiPayrollItemCodes(organizationId);
+    await ensureNationalContributionRule(organizationId);
+    await ensurePaidLeaveType(organizationId);
 
-  const payslips = await db.payslip.findMany({
-    where: { organizationId },
-    select: { id: true },
-  });
-  for (const payslip of payslips) {
-    await ensurePayslipNonImposableLines(organizationId, payslip.id);
-    await ensurePayslipNationalContribution(organizationId, payslip.id);
+    const payslips = await db.payslip.findMany({
+      where: { organizationId },
+      select: { id: true },
+    });
+    for (const payslip of payslips) {
+      await ensurePayslipNonImposableLines(organizationId, payslip.id);
+      await ensurePayslipNationalContribution(organizationId, payslip.id);
+    }
+    rolledOut.add(organizationId);
   }
-  rolledOut.add(organizationId);
+  // Realign brut and net once: non-imposable gains belong on the net à payer.
+  if (!totalsAligned.has(organizationId)) {
+    await recomputeOrganizationPayslipTotals(organizationId);
+    totalsAligned.add(organizationId);
+  }
 }
 
 /** Apply the same updates to every company, including those with no signed-in account. */

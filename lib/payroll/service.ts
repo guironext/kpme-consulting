@@ -261,7 +261,7 @@ export async function calculatePeriod(
         })),
         formulasByCode,
       );
-      const lineTotals = totalsFromLines(enrichedLines);
+      const lineTotals = totalsFromLines(enrichedLines, itemRows);
 
       payslipRows.push({
         id,
@@ -388,6 +388,9 @@ export async function calculatePeriod(
   await ensurePeriodNonImposableLines(orgId, periodId);
   const { ensurePeriodNationalContribution } = await import("@/lib/payroll/national-contribution");
   await ensurePeriodNationalContribution(orgId, periodId);
+  const { recomputePayslipTotals } = await import("@/lib/payroll/payslip-totals");
+  const periodPayslips = await db.payslip.findMany({ where: { organizationId: orgId, periodId }, select: { id: true } });
+  for (const payslip of periodPayslips) await recomputePayslipTotals(orgId, payslip.id);
 
   return {
     calculated: payslipRows.length,
@@ -583,7 +586,7 @@ export async function calculateEmployeePayslip(
     })),
     formulasByCode,
   );
-  const lineTotals = totalsFromLines(enrichedLines);
+  const lineTotals = totalsFromLines(enrichedLines, itemRows);
 
   const alerts = checkPayslip({
     employeeId: employee.id,
@@ -732,6 +735,8 @@ export async function calculateEmployeePayslip(
   await ensurePayslipNonImposableLines(orgId, payslipId);
   const { ensurePayslipNationalContribution } = await import("@/lib/payroll/national-contribution");
   await ensurePayslipNationalContribution(orgId, payslipId);
+  const { recomputePayslipTotals } = await import("@/lib/payroll/payslip-totals");
+  await recomputePayslipTotals(orgId, payslipId);
 
   return { payslipId };
 }

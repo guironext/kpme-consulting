@@ -54,6 +54,8 @@ interface EarningEntry {
   taxablePart: Dec;
   cnpsPart: Dec;
   inKind: boolean;
+  /** Hors brut : the amount is paid on the net à payer instead. */
+  nonImposable: boolean;
 }
 
 const SECTION_ORDER: Record<LineSection, number> = {
@@ -126,6 +128,7 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
     taxablePart: baseAmount,
     cnpsPart: baseAmount,
     inKind: false,
+    nonImposable: false,
   });
 
   const addEarning = (
@@ -146,6 +149,7 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
       taxablePart: item.taxable ? amount.minus(exempt) : new D(0),
       cnpsPart: item.cnpsSubject ? amount.minus(exempt) : new D(0),
       inKind: Boolean(item.inKind),
+      nonImposable: !item.taxable && !item.cnpsSubject,
     });
   };
 
@@ -204,6 +208,7 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
       taxablePart: amount,
       cnpsPart: amount,
       inKind: false,
+      nonImposable: false,
     });
   }
 
@@ -253,7 +258,9 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
 
   // --- Totals on earnings -------------------------------------------------
   const sum = (values: Dec[]) => values.reduce((acc, v) => acc.plus(v), new D(0));
-  const gross = sum(earnings.map((e) => e.line.amount));
+  // Non-imposable gains (transport, frais) stay off the brut and are added to the net.
+  const gross = sum(earnings.filter((e) => !e.nonImposable).map((e) => e.line.amount));
+  const nonImposablePay = sum(earnings.filter((e) => e.nonImposable).map((e) => e.line.amount));
   const taxableGross = max(new D(0), sum(earnings.map((e) => e.taxablePart)));
   const cnpsBase = max(new D(0), sum(earnings.map((e) => e.cnpsPart)));
   const inKindTotal = sum(earnings.filter((e) => e.inKind).map((e) => e.line.amount));
@@ -451,7 +458,7 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
   const deductions = amountOf("DEDUCTION");
   const employerContributions = amountOf("EMPLOYER_CONTRIBUTION");
   const employerTaxes = amountOf("EMPLOYER_TAX");
-  const netPay = gross.minus(employeeContributions).minus(its).minus(deductions);
+  const netPay = gross.minus(employeeContributions).minus(its).minus(deductions).plus(nonImposablePay);
   const netTaxable = max(new D(0), taxableGross.minus(pensionEmployee));
 
   const warnings: PayslipWarning[] = [];
@@ -480,7 +487,7 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
       netPay,
       employerContributions,
       employerTaxes,
-      employerCost: gross.plus(employerContributions).plus(employerTaxes),
+      employerCost: gross.plus(nonImposablePay).plus(employerContributions).plus(employerTaxes),
     },
     seniorityYears,
     seniorityRate,

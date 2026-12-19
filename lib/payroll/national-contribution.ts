@@ -175,9 +175,21 @@ export async function ensurePayslipNationalContribution(
 
       const lines = await tx.payslipLine.findMany({
         where: { payslipId, organizationId },
-        select: { section: true, amount: true },
+        select: { code: true, label: true, section: true, amount: true },
       });
-      const totals = totalsFromLines(lines.map((line) => ({ section: line.section, amount: line.amount.toString() })));
+      const planItems = await tx.payrollItem.findMany({
+        where: { organizationId },
+        select: { code: true, label: true, kind: true, taxable: true, cnpsSubject: true, active: true },
+      });
+      const totals = totalsFromLines(
+        lines.map((line) => ({
+          code: line.code,
+          label: line.label,
+          section: line.section,
+          amount: line.amount.toString(),
+        })),
+        planItems,
+      );
       await tx.payslip.update({
         where: { id: payslipId },
         data: {

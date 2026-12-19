@@ -482,8 +482,14 @@ function Cell({
 function PayslipPage({ data }: { data: PayslipPdfData }) {
   const e = data.employee;
   const companyTitle = (data.company.legalName || data.company.name).toUpperCase();
+  const nonImposableDeductions = data.lines
+    .filter((line) => line.nonImposable && line.section === "DEDUCTION")
+    .reduce((sum, line) => sum + Number(line.amount), 0);
   const employeeCharges =
-    Number(data.totals.employeeContributions) + Number(data.totals.its) + Number(data.totals.deductions);
+    Number(data.totals.employeeContributions) +
+    Number(data.totals.its) +
+    Number(data.totals.deductions) -
+    nonImposableDeductions;
   const employerCharges = Number(data.totals.employerContributions) + Number(data.totals.employerTaxes);
   const rows = mergeLines(data.lines);
   const nonImposable = nonImposableRows(data.lines);
