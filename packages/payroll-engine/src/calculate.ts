@@ -429,6 +429,15 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
     amount: round(taxBase.mul(rules.employerTaxes.continuingTrainingRate)),
     sortOrder: 401,
   });
+  employerLines.push({
+    code: lineCodes.NATIONAL_CONTRIBUTION,
+    label: "CN contribution nationale",
+    section: "EMPLOYER_TAX",
+    base: taxBase,
+    rate: pct(rules.employerTaxes.nationalContributionRate),
+    amount: round(taxBase.mul(rules.employerTaxes.nationalContributionRate)),
+    sortOrder: 402,
+  });
   lines.push(...employerLines);
 
   lines.sort(

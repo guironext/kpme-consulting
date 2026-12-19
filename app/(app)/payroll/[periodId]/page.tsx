@@ -28,6 +28,9 @@ export default async function PeriodPage({ params }: { params: Promise<{ periodI
   const period = await db.payrollPeriod.findFirst({ where: { id: periodId, organizationId: session.organizationId } });
   if (!period) notFound();
 
+  const { ensurePeriodNationalContribution } = await import("@/lib/payroll/national-contribution");
+  await ensurePeriodNationalContribution(session.organizationId, periodId);
+
   const [payslips, alerts, variableCount] = await Promise.all([
     db.payslip.findMany({
       where: { periodId, organizationId: session.organizationId, sequence: 0 },

@@ -3,6 +3,8 @@ import { db } from "@/lib/db";
 
 /** Data of the "livre de paie" (one row per employee) and "journal de paie" (totals per rubrique). */
 export async function loadLivre(organizationId: string, periodId: string) {
+  const { ensurePeriodNationalContribution } = await import("@/lib/payroll/national-contribution");
+  await ensurePeriodNationalContribution(organizationId, periodId);
   const payslips = await db.payslip.findMany({
     where: { organizationId, periodId, sequence: 0 },
     include: { employee: { select: { matricule: true, lastName: true, firstName: true } }, lines: true },

@@ -22,6 +22,7 @@ import {
 import { ensurePayslipFormulas, loadDefaultFormulas } from "@/lib/payroll/formula-catalog";
 import { formatLeaveDay } from "@/lib/payroll/leave-accrual";
 import { loadLeaveCounterBook } from "@/lib/payroll/leave-counters";
+import { ensurePayslipNationalContribution } from "@/lib/payroll/national-contribution";
 import {
   ensurePayslipNonImposableLines,
   NON_IMPOSABLE_READY,
@@ -51,7 +52,9 @@ export default async function PayslipPage({
   if (!payslip) notFound();
 
   // Show the company non-imposable rubriques on the bulletin before the gestionnaire edits it.
-  if (await ensurePayslipNonImposableLines(session.organizationId, payslip.id)) {
+  const seededNonImposable = await ensurePayslipNonImposableLines(session.organizationId, payslip.id);
+  const seededCn = await ensurePayslipNationalContribution(session.organizationId, payslip.id);
+  if (seededNonImposable || seededCn) {
     const seeded = await db.payslip.findFirst({
       where: { id: payslipId, periodId, organizationId: session.organizationId },
       include: { lines: { orderBy: { sortOrder: "asc" } }, period: true },

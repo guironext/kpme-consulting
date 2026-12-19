@@ -35,6 +35,8 @@ export function periodBounds(year: number, month: number) {
 
 /** Loads the organization's versioned legal parameters, resolved at `asOf`. */
 export async function loadRules(organizationId: string, asOf: string): Promise<PayrollRules> {
+  const { ensureNationalContributionRule } = await import("@/lib/payroll/national-contribution");
+  await ensureNationalContributionRule(organizationId);
   const [rules, brackets, reductions] = await Promise.all([
     db.legalRule.findMany({ where: { organizationId } }),
     db.incomeTaxBracket.findMany({ where: { organizationId } }),
@@ -384,6 +386,8 @@ export async function calculatePeriod(
   );
 
   await ensurePeriodNonImposableLines(orgId, periodId);
+  const { ensurePeriodNationalContribution } = await import("@/lib/payroll/national-contribution");
+  await ensurePeriodNationalContribution(orgId, periodId);
 
   return {
     calculated: payslipRows.length,
@@ -726,6 +730,8 @@ export async function calculateEmployeePayslip(
   });
 
   await ensurePayslipNonImposableLines(orgId, payslipId);
+  const { ensurePayslipNationalContribution } = await import("@/lib/payroll/national-contribution");
+  await ensurePayslipNationalContribution(orgId, payslipId);
 
   return { payslipId };
 }

@@ -4,6 +4,7 @@ import path from "node:path";
 import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import { loadLeaveCounterBook } from "@/lib/payroll/leave-counters";
+import { ensurePayslipNationalContribution } from "@/lib/payroll/national-contribution";
 import { ensurePayslipNonImposableLines } from "@/lib/payroll/non-imposable-lines";
 import { periodBounds } from "@/lib/payroll/service";
 import type { PayslipPdfData } from "./payslip-document";
@@ -41,8 +42,9 @@ export async function loadPayslipsForPdf(where: Prisma.PayslipWhereInput, organi
   let seeded = false;
   for (const payslip of payslips) {
     if (await ensurePayslipNonImposableLines(organizationId, payslip.id)) seeded = true;
+    if (await ensurePayslipNationalContribution(organizationId, payslip.id)) seeded = true;
   }
-  const payslipsWithLines = seeded
+  let payslipsWithLines = seeded
     ? await db.payslip.findMany({
         where: { ...where, organizationId },
         include: { lines: { orderBy: { sortOrder: "asc" } }, period: true },
@@ -52,6 +54,26 @@ export async function loadPayslipsForPdf(where: Prisma.PayslipWhereInput, organi
 
   const employeeIds = [...new Set(payslipsWithLines.map((p) => p.employeeId))];
   const years = [...new Set(payslipsWithLines.map((p) => p.period.year))];
+  const yearPayslips = await db.payslip.findMany({
+    where: {
+      organizationId,
+      employeeId: { in: employeeIds },
+      sequence: 0,
+      period: { year: { in: years } },
+    },
+    select: { id: true },
+  });
+  for (const row of yearPayslips) {
+    await ensurePayslipNationalContribution(organizationId, row.id);
+  }
+  if (yearPayslips.length > 0) {
+    const refreshed = await db.payslip.findMany({
+      where: { ...where, organizationId },
+      include: { lines: { orderBy: { sortOrder: "asc" } }, period: true },
+      orderBy: { number: "asc" },
+    });
+    if (refreshed.length > 0) payslipsWithLines = refreshed;
+  }
 
   const [employees, leaveBook, ytdRows] = await Promise.all([
     db.employee.findMany({

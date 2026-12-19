@@ -30,6 +30,8 @@ export default async function LegalPage() {
   const orgId = session.organizationId;
   const canWrite = session.permissions.has("settings:write");
   const today = new Date();
+  const { ensureNationalContributionRule } = await import("@/lib/payroll/national-contribution");
+  await ensureNationalContributionRule(orgId);
 
   const [rules, brackets, reductions] = await Promise.all([
     db.legalRule.findMany({ where: { organizationId: orgId }, orderBy: [{ group: "asc" }, { code: "asc" }, { effectiveFrom: "desc" }] }),

@@ -17,6 +17,7 @@ import { requireRoleHome } from "@/lib/auth/role-home";
 import { db } from "@/lib/db";
 import { formatFcfa, periodLabel } from "@/lib/format";
 import { PAYSLIP_TYPES, PERIOD_STATUS } from "@/lib/labels";
+import { ensurePeriodNationalContribution } from "@/lib/payroll/national-contribution";
 import { periodBounds } from "@/lib/payroll/service";
 
 /** Auth + DB reads: Instant Navigations would flag every hop under the shell. */
@@ -41,6 +42,8 @@ export default async function GestionnairePeriodBulletinsPage({
     where: { id: periodId, organizationId: session.organizationId },
   });
   if (!period) notFound();
+
+  await ensurePeriodNationalContribution(session.organizationId, periodId);
 
   const { start, end } = periodBounds(period.year, period.month);
   const startDate = new Date(`${start}T00:00:00.000Z`);

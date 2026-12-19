@@ -37,6 +37,7 @@ const SYSTEM_DEFAULTS: Record<keyof typeof SYSTEM_LINE_CODES, string> = {
   CMU_EMPLOYER: SYSTEM_LINE_CODES.CMU_EMPLOYER,
   APPRENTICESHIP_TAX: SYSTEM_LINE_CODES.APPRENTICESHIP_TAX,
   CONTINUING_TRAINING_TAX: SYSTEM_LINE_CODES.CONTINUING_TRAINING_TAX,
+  NATIONAL_CONTRIBUTION: SYSTEM_LINE_CODES.NATIONAL_CONTRIBUTION,
 };
 
 export function isAsciiPayslipCode(code: string): boolean {
@@ -122,6 +123,15 @@ function matchSystemItem(
           /\bfdfp\b/.test(label) ||
           /formation professionnelle/.test(label),
       );
+    case "NATIONAL_CONTRIBUTION":
+      return findItem(
+        items,
+        (i, label) =>
+          i.code === "2022" ||
+          /contribution national/.test(label) ||
+          label === "cn" ||
+          /^cn /.test(label),
+      );
     case "CMU_EMPLOYEE":
       return findItem(items, (_i, label) => /\bcmu\b/.test(label) && /salarial/.test(label));
     case "CMU_EMPLOYER":
@@ -165,6 +175,7 @@ function labelsCompatible(lineLabel: string, itemLabel: string): boolean {
   if ((/\bfpc\b|\bfdfp\b|formation professionnelle/.test(a) && /\bfpc\b|\bfdfp\b|formation professionnelle/.test(b))) {
     return true;
   }
+  if (/contribution national/.test(a) && /contribution national/.test(b)) return true;
   if (/\bcmu\b/.test(a) && /\bcmu\b/.test(b) && /salarial/.test(a) === /salarial/.test(b)) return true;
   if ((/\bits\b|impot sur traitements/.test(a) && /\bits\b|impot sur traitements/.test(b))) return true;
   if ((/\brcf\b|charges de famille/.test(a) && /\brcf\b|charges de famille/.test(b))) return true;
@@ -213,6 +224,7 @@ function systemKeyForLine(code: string, label: string): keyof typeof SYSTEM_LINE
   if (/\brcf\b/.test(key) || /charges de famille/.test(key)) return "FAMILY_TAX_REDUCTION";
   if (/apprentissage/.test(key)) return "APPRENTICESHIP_TAX";
   if (/\bfpc\b|\bfdfp\b|formation professionnelle/.test(key)) return "CONTINUING_TRAINING_TAX";
+  if (/contribution national/.test(key) || key === "cn" || /^cn /.test(key)) return "NATIONAL_CONTRIBUTION";
   if (/avantage/.test(key) && /retenue|deduction/.test(key)) return "IN_KIND_DEDUCTION";
   return null;
 }

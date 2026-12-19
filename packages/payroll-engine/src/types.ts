@@ -70,6 +70,7 @@ export interface PayrollRules {
   employerTaxes: {
     apprenticeshipRate: Dec;
     continuingTrainingRate: Dec;
+    nationalContributionRate: Dec;
   };
 }
 

@@ -31,6 +31,7 @@ export const RULE_CODES = {
   ITS_DEDUCT_EMPLOYEE_PENSION: "ITS_DEDUCT_EMPLOYEE_PENSION",
   TAX_APPRENTICESHIP_RATE: "TAX_APPRENTICESHIP_RATE",
   TAX_CONTINUING_TRAINING_RATE: "TAX_CONTINUING_TRAINING_RATE",
+  TAX_NATIONAL_CONTRIBUTION_RATE: "TAX_NATIONAL_CONTRIBUTION_RATE",
 } as const;
 
 export type RuleCode = (typeof RULE_CODES)[keyof typeof RULE_CODES];
@@ -151,6 +152,7 @@ export function buildRules(source: RuleSource, asOf: IsoDate): PayrollRules {
     employerTaxes: {
       apprenticeshipRate: get(RULE_CODES.TAX_APPRENTICESHIP_RATE),
       continuingTrainingRate: get(RULE_CODES.TAX_CONTINUING_TRAINING_RATE),
+      nationalContributionRate: get(RULE_CODES.TAX_NATIONAL_CONTRIBUTION_RATE),
     },
   };
 }

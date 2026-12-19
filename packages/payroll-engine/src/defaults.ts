@@ -49,6 +49,7 @@ export const DEFAULT_LEGAL_RULES: DefaultRuleDef[] = [
 
   { code: RULE_CODES.TAX_APPRENTICESHIP_RATE, label: "Taxe d'apprentissage – taux patronal", value: "0.004", unit: "RATE", group: "TAXES" },
   { code: RULE_CODES.TAX_CONTINUING_TRAINING_RATE, label: "Formation professionnelle continue (FDFP) – taux patronal", value: "0.012", unit: "RATE", group: "TAXES" },
+  { code: RULE_CODES.TAX_NATIONAL_CONTRIBUTION_RATE, label: "Contribution nationale (CN) – taux patronal", value: "0.012", unit: "RATE", group: "TAXES" },
 ];
 
 /** Monthly ITS scale (tranches). `to: null` = no upper bound. */
@@ -91,6 +92,7 @@ export const SYSTEM_LINE_CODES = {
   CMU_EMPLOYER: "3041",
   APPRENTICESHIP_TAX: "2040",
   CONTINUING_TRAINING_TAX: "2021",
+  NATIONAL_CONTRIBUTION: "2022",
 } as const;
 
 /** Default payroll plan (rubriques) created for a new organization. */
@@ -124,7 +126,7 @@ export const DEFAULT_PAYROLL_ITEMS: Array<
   { code: "3034", label: "CNPS – Retraite (part patronale)", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 94, description: "Cotisation CNPS retraite patronale, calculée automatiquement sur le bulletin." },
   { code: "2040", label: "Taxe d'apprentissage", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 95, description: "Taxe d'apprentissage patronale, calculée automatiquement sur le bulletin." },
   { code: "2021", label: "Taxe FPC", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 96, description: "Formation professionnelle continue (FPC / FDFP), calculée automatiquement sur le bulletin." },
-  { code: "2022", label: "CN contribution nationale", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 97, description: "Contribution nationale, affichée sur le plan de paie de toutes les sociétés." },
+  { code: "2022", label: "CN contribution nationale", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 97, description: "Contribution nationale patronale (1,2 % du brut imposable), calculée automatiquement sur le bulletin." },
 ];
 
 /** CNPS, apprenticeship tax, FPC and CN rubriques shown on every company plan de paie. */

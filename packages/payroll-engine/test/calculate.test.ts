@@ -89,7 +89,8 @@ describe("calculate – reference case A (300 000, 3 ans, transport)", () => {
     expect(amount(result, "3041")).toBe("500");
     expect(amount(result, "2040")).toBe("1236");
     expect(amount(result, "2021")).toBe("3708");
-    expect(result.totals.employerCost.toString()).toBe("369613");
+    expect(amount(result, "2022")).toBe("3708"); // 309000 × 1.2 %
+    expect(result.totals.employerCost.toString()).toBe("373321");
   });
 
   it("keeps base, rate and amount on contribution lines (explainability)", () => {
