@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
+import { isNonImposablePayslipLine, type PayrollPlanItemRef } from "@/lib/labels";
 import { loadLeaveCounterBook } from "@/lib/payroll/leave-counters";
 import { ensurePayslipNationalContribution } from "@/lib/payroll/national-contribution";
 import { ensurePayslipNonImposableLines } from "@/lib/payroll/non-imposable-lines";
@@ -75,7 +76,7 @@ export async function loadPayslipsForPdf(where: Prisma.PayslipWhereInput, organi
     if (refreshed.length > 0) payslipsWithLines = refreshed;
   }
 
-  const [employees, leaveBook, ytdRows] = await Promise.all([
+  const [employees, leaveBook, ytdRows, planRows] = await Promise.all([
     db.employee.findMany({
       where: { organizationId, id: { in: employeeIds } },
       select: {
@@ -107,7 +108,26 @@ export async function loadPayslipsForPdf(where: Prisma.PayslipWhereInput, organi
         period: { select: { year: true, month: true } },
       },
     }),
+    db.payrollItem.findMany({
+      where: { organizationId },
+      select: {
+        code: true,
+        label: true,
+        kind: true,
+        taxable: true,
+        cnpsSubject: true,
+        active: true,
+      },
+    }),
   ]);
+  const planItems: PayrollPlanItemRef[] = planRows.map((item) => ({
+    code: item.code,
+    label: item.label,
+    kind: item.kind,
+    taxable: item.taxable,
+    cnpsSubject: item.cnpsSubject,
+    active: item.active,
+  }));
 
   const employeeById = new Map(employees.map((e) => [e.id, e]));
 
@@ -181,7 +201,7 @@ export async function loadPayslipsForPdf(where: Prisma.PayslipWhereInput, organi
       accrued: leave.accrued,
       remaining: leave.remaining,
       periods: leave.periods,
-    });
+    }, planItems);
   });
 }
 
@@ -193,6 +213,7 @@ function toPdfData(
   paymentLabel: string,
   cumuls: PayslipPdfData["cumuls"],
   leave: PayslipPdfData["leave"],
+  planItems: PayrollPlanItemRef[],
 ): PayslipPdfData {
   return {
     company,
@@ -209,6 +230,10 @@ function toPdfData(
       rate: l.rate?.toString() ?? null,
       amount: l.amount.toString(),
       note: l.note,
+      nonImposable: isNonImposablePayslipLine(
+        { code: l.code, label: l.label, section: l.section },
+        planItems,
+      ),
     })),
     totals: {
       gross: p.gross.toString(),

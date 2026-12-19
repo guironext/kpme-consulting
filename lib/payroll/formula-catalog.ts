@@ -1,5 +1,5 @@
 import "server-only";
-import { db } from "@/lib/db";
+import { db, INTERACTIVE_TX } from "@/lib/db";
 import {
   evaluateLineFormula,
   FormulaError,
@@ -180,7 +180,7 @@ export async function ensurePayslipFormulas(opts: {
         },
       });
     }
-  });
+  }, INTERACTIVE_TX);
 
   await syncFormulasAcrossUserCompanies(
     opts.clerkUserId,

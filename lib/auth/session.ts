@@ -1,6 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { io } from "next/cache";
 import { auth, currentUser } from "@clerk/nextjs/server";
 import type { MembershipStatus, Role } from "@/generated/prisma/client";
@@ -77,10 +78,18 @@ const resolve = cache(async (): Promise<AccessState> => {
   if (active) {
     const orgLabel = active.organization.legalName || active.organization.sigle || active.organization.name;
     try {
-      const { ensurePayrollRollout } = await import("@/lib/payroll/rollout");
+      const { ensurePayrollRollout, ensurePayrollRolloutForAllOrganizations } = await import(
+        "@/lib/payroll/rollout"
+      );
       for (const membership of actives) {
         await withDbRetry(() => ensurePayrollRollout(membership.organizationId));
       }
+      // Companies with no signed-in account, and every existing bulletin, get the same updates.
+      after(() => {
+        void ensurePayrollRolloutForAllOrganizations().catch((error) => {
+          console.error("[session] payroll rollout all", { error });
+        });
+      });
     } catch (error) {
       console.error("[session] payroll rollout", {
         organizationId: active.organization.id,

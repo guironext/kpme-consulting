@@ -139,3 +139,9 @@ export const db: PrismaClient = new Proxy({} as PrismaClient, {
 });
 
 export type Db = PrismaClient;
+
+/**
+ * Neon round-trips can exceed Prisma's 5s interactive-transaction default,
+ * especially when a bulletin save updates every line.
+ */
+export const INTERACTIVE_TX = { maxWait: 10_000, timeout: 30_000 } as const;

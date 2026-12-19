@@ -28,6 +28,8 @@ export interface PayslipPdfData {
     rate: string | null;
     amount: string;
     note: string | null;
+    /** Hors brut imposable : shown under the Non imposable rubrique, even at 0. */
+    nonImposable?: boolean;
   }>;
   totals: {
     gross: string;
@@ -166,6 +168,21 @@ const s = StyleSheet.create({
     textAlign: "center",
   },
   tr: { flexDirection: "row", minHeight: 13.5 },
+  sectionRow: {
+    flexDirection: "row",
+    minHeight: 13.5,
+    alignItems: "center",
+    backgroundColor: BLUE_SOFT,
+    borderBottomWidth: 0.4,
+    borderBottomColor: COL,
+  },
+  sectionTitle: {
+    fontSize: 7.2,
+    fontFamily: "ArialNarrow",
+    fontWeight: "bold",
+    paddingVertical: 2,
+    paddingHorizontal: 4,
+  },
   td: { fontSize: 7.2, paddingVertical: 2, paddingHorizontal: 2 },
   tdCode: { fontSize: 7.2, paddingVertical: 2, paddingHorizontal: 2, fontFamily: "ArialNarrow", fontWeight: "bold" },
   vRule: { borderLeftWidth: 0.4, borderLeftColor: COL },
@@ -347,11 +364,18 @@ type MergedRow = {
   kind: "earning" | "charge";
 };
 
+/** Keep a zero amount visible. An empty cell would hide a rubrique that is simply unused this month. */
+function pdfAmount(value: string | number | null | undefined): string {
+  if (value === null || value === undefined || value === "") return fcfa(0);
+  return fcfa(value);
+}
+
 function mergeLines(lines: PayslipPdfData["lines"]): MergedRow[] {
   const order: string[] = [];
   const map = new Map<string, MergedRow>();
 
   for (const l of lines) {
+    if (l.nonImposable) continue;
     const amount = Number(l.amount);
     const isGain = l.section === "EARNING";
     const isEmp =
@@ -384,25 +408,50 @@ function mergeLines(lines: PayslipPdfData["lines"]): MergedRow[] {
     if (l.base) row.base = baseFmt(l.base);
     if (isGain) {
       if (l.rate) row.tauxS = rateFmt(l.rate);
-      row.gain = fcfa(Math.abs(amount));
+      row.gain = pdfAmount(Math.abs(amount));
     } else if (isEmp) {
       row.kind = "charge";
       if (l.rate) row.tauxS = rateFmt(l.rate);
       if (amount < 0) {
-        row.gain = fcfa(Math.abs(amount));
+        row.gain = pdfAmount(Math.abs(amount));
         row.retS = "";
       } else {
-        row.retS = fcfa(amount);
+        row.retS = pdfAmount(amount);
       }
     } else if (isPat) {
       row.kind = "charge";
       if (l.rate) row.tauxP = rateFmt(l.rate);
-      row.retP = fcfa(amount);
+      row.retP = pdfAmount(amount);
       if (!row.label) row.label = l.label;
     }
   }
 
   return order.map((k) => map.get(k)!);
+}
+
+/** Non-imposable lines stay on the bulletin even when the amount is 0. */
+function nonImposableRows(lines: PayslipPdfData["lines"]): MergedRow[] {
+  const rows: MergedRow[] = [];
+  for (const l of lines) {
+    if (!l.nonImposable) continue;
+    const amount = Number(l.amount);
+    const safeAmount = Number.isFinite(amount) ? amount : 0;
+    const isGain = l.section === "EARNING" || safeAmount < 0;
+    rows.push({
+      key: `ni:${l.code}:${l.label}:${rows.length}`,
+      code: l.code,
+      label: l.label,
+      nombre: "",
+      base: l.base ? baseFmt(l.base) : "",
+      tauxS: l.rate ? rateFmt(l.rate) : "",
+      gain: isGain ? pdfAmount(Math.abs(safeAmount)) : "",
+      retS: isGain ? "" : pdfAmount(safeAmount),
+      tauxP: "",
+      retP: "",
+      kind: isGain ? "earning" : "charge",
+    });
+  }
+  return rows;
 }
 
 function Cell({
@@ -437,6 +486,7 @@ function PayslipPage({ data }: { data: PayslipPdfData }) {
     Number(data.totals.employeeContributions) + Number(data.totals.its) + Number(data.totals.deductions);
   const employerCharges = Number(data.totals.employerContributions) + Number(data.totals.employerTaxes);
   const rows = mergeLines(data.lines);
+  const nonImposable = nonImposableRows(data.lines);
   const category = e.category || "";
   const horaire = e.monthlyHours || "173,33";
   const fullName = `${e.lastName ?? ""} ${e.firstName ?? ""}`.trim() || "—";
@@ -582,7 +632,8 @@ function PayslipPage({ data }: { data: PayslipPdfData }) {
           const head = firstCharge === -1 ? rows : rows.slice(0, firstCharge);
           const mid = firstCharge === -1 ? [] : rows.slice(firstCharge, lastCharge + 1);
           const tail = firstCharge === -1 ? [] : rows.slice(lastCharge + 1);
-          const fillerCount = Math.max(0, 28 - rows.length);
+          // Heading + non-imposable lines stay on the A4 grid, including amounts at 0.
+          const fillerCount = Math.max(0, 28 - rows.length - nonImposable.length - 1);
           const renderRow = (r: MergedRow) => (
             <View key={r.key} style={s.tr} wrap={false}>
               <Cell width={s.cCode} code>
@@ -637,6 +688,10 @@ function PayslipPage({ data }: { data: PayslipPdfData }) {
                 </View>
               </View>
               {tail.map(renderRow)}
+              <View style={s.sectionRow} wrap={false}>
+                <Text style={s.sectionTitle}>Non imposable</Text>
+              </View>
+              {nonImposable.map(renderRow)}
               {Array.from({ length: fillerCount }, (_, i) => (
                 <View key={`fill-${i}`} style={s.tr} wrap={false}>
                   <Cell width={s.cCode} code>

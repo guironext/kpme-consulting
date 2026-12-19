@@ -1,6 +1,6 @@
 import "server-only";
 import { resolvePayslipSystemCodes, roundFcfa } from "@nova/payroll-engine";
-import { db } from "@/lib/db";
+import { db, INTERACTIVE_TX } from "@/lib/db";
 import { toIsoDate } from "@/lib/format";
 import { totalsFromLines } from "@/lib/payroll/formula-catalog";
 
@@ -185,7 +185,7 @@ export async function ensurePayslipNationalContribution(
           employerCost: String(totals.employerCost),
         },
       });
-    });
+    }, INTERACTIVE_TX);
   });
 
   return changed;

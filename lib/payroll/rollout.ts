@@ -34,7 +34,8 @@ async function ensurePaidLeaveType(organizationId: string): Promise<void> {
 
 /**
  * Apply the shared payroll updates to one company: ASCII plan, statutory
- * rubriques, CN rate, paid-leave accrual, and every existing bulletin.
+ * rubriques, CN rate, paid-leave accrual, and every existing bulletin,
+ * including non-imposable lines even when the amount is 0.
  */
 export async function ensurePayrollRollout(organizationId: string): Promise<void> {
   if (rolledOut.has(organizationId)) return;
@@ -59,7 +60,6 @@ export async function ensurePayrollRolloutForAllOrganizations(): Promise<void> {
     allOrganizationsRollout = (async () => {
       const organizations = await db.organization.findMany({ select: { id: true } });
       for (const organization of organizations) {
-        rolledOut.delete(organization.id);
         await ensurePayrollRollout(organization.id);
       }
     })().catch((error) => {

@@ -7,7 +7,8 @@ import { runAction, type ActionState } from "@/lib/actions";
 import { audit } from "@/lib/audit";
 import { pathsFor, payrollCachePaths } from "@/lib/auth/app-paths";
 import { requirePermission } from "@/lib/auth/session";
-import { db } from "@/lib/db";
+import { db, INTERACTIVE_TX } from "@/lib/db";
+import { Prisma } from "@/generated/prisma/client";
 import { UserError } from "@/lib/errors";
 import { periodLabel } from "@/lib/format";
 import {
@@ -452,32 +453,61 @@ export async function updatePayslipLines(
         });
       }
 
-      for (const r of resolved) {
-        const data = {
-          code: r.code,
-          label: r.label,
-          section: r.section,
-          base: r.base,
-          rate: r.rate,
-          amount: r.amount,
-          formula: r.formula,
-          note: r.note,
-          sortOrder: r.sortOrder,
-        };
-        if (r.isNew) {
-          await tx.payslipLine.create({
-            data: {
-              organizationId: orgId,
-              payslipId: payslip.id,
-              ...data,
-            },
-          });
-        } else {
-          await tx.payslipLine.update({
-            where: { id: r.id },
-            data,
-          });
-        }
+      const created = resolved.filter((r) => r.isNew);
+      const updated = resolved.filter((r) => !r.isNew);
+      if (created.length > 0) {
+        await tx.payslipLine.createMany({
+          data: created.map((r) => ({
+            organizationId: orgId,
+            payslipId: payslip.id,
+            code: r.code,
+            label: r.label,
+            section: r.section,
+            base: r.base,
+            rate: r.rate,
+            amount: r.amount,
+            formula: r.formula,
+            note: r.note,
+            sortOrder: r.sortOrder,
+          })),
+        });
+      }
+      if (updated.length > 0) {
+        // One statement keeps the save under the transaction timeout on Neon.
+        await tx.$executeRaw`
+          UPDATE "PayslipLine" AS line
+          SET
+            code = data.code,
+            label = data.label,
+            section = data.section,
+            base = data.base,
+            rate = data.rate,
+            amount = data.amount,
+            formula = data.formula,
+            note = data.note,
+            "sortOrder" = data.sort_order
+          FROM (
+            VALUES ${Prisma.join(
+              updated.map(
+                (r) => Prisma.sql`(
+                  ${r.id},
+                  ${r.code},
+                  ${r.label},
+                  ${r.section}::"LineSection",
+                  ${r.base}::numeric,
+                  ${r.rate}::numeric,
+                  ${r.amount}::numeric,
+                  ${r.formula},
+                  ${r.note},
+                  ${r.sortOrder}::int
+                )`,
+              ),
+            )}
+          ) AS data(id, code, label, section, base, rate, amount, formula, note, sort_order)
+          WHERE line.id = data.id
+            AND line."payslipId" = ${payslip.id}
+            AND line."organizationId" = ${orgId}
+        `;
       }
 
       const lines = await tx.payslipLine.findMany({ where: { payslipId: payslip.id } });
@@ -537,7 +567,7 @@ export async function updatePayslipLines(
         },
         tx,
       );
-    });
+    }, INTERACTIVE_TX);
 
     // Keep formulas on payroll rubriques for every company of this user (numeric codes included).
     const formulaEntries = resolved

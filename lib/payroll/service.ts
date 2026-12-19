@@ -12,7 +12,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import type { AppSession } from "@/lib/auth/session";
 import { audit } from "@/lib/audit";
 import { UserError } from "@/lib/errors";
-import { db } from "@/lib/db";
+import { db, INTERACTIVE_TX } from "@/lib/db";
 import { periodLabel, toIsoDate } from "@/lib/format";
 import { checkPayslip, type ControlAlert } from "./controls";
 import {
@@ -727,7 +727,7 @@ export async function calculateEmployeePayslip(
       },
       tx,
     );
-  });
+  }, INTERACTIVE_TX);
 
   await ensurePayslipNonImposableLines(orgId, payslipId);
   const { ensurePayslipNationalContribution } = await import("@/lib/payroll/national-contribution");
