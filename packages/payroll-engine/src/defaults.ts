@@ -74,23 +74,23 @@ export const DEFAULT_FAMILY_REDUCTIONS = [
   { parts: "5", amount: "44000" },
 ] as const;
 
-/** Reserved codes for the lines the engine produces itself. */
+/** Reserved ASCII codes for the lines the engine produces itself. */
 export const SYSTEM_LINE_CODES = {
   BASE_SALARY: "1000",
   SENIORITY: "1020",
-  CNPS_PENSION_EMPLOYEE: "CNPS_RETRAITE_S",
-  CMU_EMPLOYEE: "CMU_S",
-  ITS: "ITS",
+  CNPS_PENSION_EMPLOYEE: "3030",
+  CMU_EMPLOYEE: "3040",
+  ITS: "4010",
   /** Réduction d'impôt pour charges de famille (affichée sur le bulletin). */
-  FAMILY_TAX_REDUCTION: "RCF",
-  IN_KIND_DEDUCTION: "AVN_RETENUE",
-  CNPS_PENSION_EMPLOYER: "CNPS_RETRAITE_P",
-  CNPS_FAMILY: "CNPS_PF",
-  CNPS_MATERNITY: "CNPS_MAT",
-  CNPS_WORK_ACCIDENT: "CNPS_AT",
-  CMU_EMPLOYER: "CMU_P",
-  APPRENTICESHIP_TAX: "TAXE_APPRENTISSAGE",
-  CONTINUING_TRAINING_TAX: "FDFP",
+  FAMILY_TAX_REDUCTION: "4011",
+  IN_KIND_DEDUCTION: "2070",
+  CNPS_PENSION_EMPLOYER: "3034",
+  CNPS_FAMILY: "3031",
+  CNPS_MATERNITY: "3032",
+  CNPS_WORK_ACCIDENT: "3033",
+  CMU_EMPLOYER: "3041",
+  APPRENTICESHIP_TAX: "2040",
+  CONTINUING_TRAINING_TAX: "2021",
 } as const;
 
 /** Default payroll plan (rubriques) created for a new organization. */
@@ -131,6 +131,17 @@ export const DEFAULT_PAYROLL_ITEMS: Array<
 export const STATUTORY_PAYROLL_ITEMS = DEFAULT_PAYROLL_ITEMS.filter((i) =>
   ["3030", "3031", "3032", "3033", "3034", "2040", "2021", "2022"].includes(i.code),
 );
+
+/** Engine-owned bulletin lines that must appear on every company plan de paie. */
+export const SYSTEM_PAYSLIP_PAYROLL_ITEMS: Array<
+  PayrollItemDef & { description?: string }
+> = [
+  { code: "3040", label: "CMU (part salariale)", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 89, description: "Cotisation CMU salariale, calculée automatiquement sur le bulletin." },
+  { code: "3041", label: "CMU (part patronale)", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 98, description: "Cotisation CMU patronale, calculée automatiquement sur le bulletin." },
+  { code: "4010", label: "Impôt sur traitements et salaires (ITS)", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 88, description: "ITS calculé automatiquement sur le bulletin." },
+  { code: "4011", label: "Réduction pour charges de famille (RCF)", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 87, description: "Réduction ITS pour charges de famille, affichée sur le bulletin." },
+  { code: "2070", label: "Avantages en nature (déduction)", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 79, description: "Contrepartie des avantages en nature, déduite du net à payer." },
+];
 
 /** Non-imposable lines shown on every company plan de paie. */
 export const NON_SOUMISE_PAYROLL_ITEMS: Array<

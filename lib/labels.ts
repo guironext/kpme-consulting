@@ -75,7 +75,7 @@ export function itemTypeUi(item: {
   return "GAIN";
 }
 
-function itemLabelKey(label: string): string {
+export function payrollItemLabelKey(label: string): string {
   return label
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
@@ -93,13 +93,63 @@ export function isNonSoumisePayrollItem(item: {
   cnpsSubject: boolean;
 }): boolean {
   if (itemTypeUi(item) === "NON_SOUMIS") return true;
-  const label = itemLabelKey(item.label);
+  const label = payrollItemLabelKey(item.label);
   if (/\bacompte\b/.test(label)) return true;
   if (label === "assurance" || /^assurance\b/.test(label)) return true;
   if (/indemnite de transport/.test(label) && (item.code === "5010" || item.code.startsWith("50"))) {
     return true;
   }
   return false;
+}
+
+export type PayrollPlanItemRef = {
+  code: string;
+  label: string;
+  kind: "GAIN" | "DEDUCTION";
+  taxable: boolean;
+  cnpsSubject: boolean;
+  active?: boolean;
+};
+
+const TAX_OR_CONTRIBUTION_SECTIONS = new Set([
+  "EMPLOYEE_CONTRIBUTION",
+  "TAX",
+  "EMPLOYER_CONTRIBUTION",
+  "EMPLOYER_TAX",
+]);
+
+/**
+ * Bulletin line that belongs under the "Non imposable" rubrique.
+ * Prefer the company plan item (code), then the plan label, then the same
+ * label/code rules used on the payroll-items page.
+ */
+export function isNonImposablePayslipLine(
+  line: { code: string; label: string; section?: string },
+  planItems: ReadonlyArray<PayrollPlanItemRef>,
+): boolean {
+  const code = line.code.trim();
+  const planItem = planItems.find((item) => item.code === code);
+  if (planItem) return isNonSoumisePayrollItem(planItem);
+
+  const label = payrollItemLabelKey(line.label);
+  if (
+    label &&
+    planItems.some(
+      (item) => isNonSoumisePayrollItem(item) && payrollItemLabelKey(item.label) === label,
+    )
+  ) {
+    return true;
+  }
+
+  if (line.section && TAX_OR_CONTRIBUTION_SECTIONS.has(line.section)) return false;
+
+  return isNonSoumisePayrollItem({
+    code,
+    label: line.label,
+    kind: line.section === "DEDUCTION" ? "DEDUCTION" : "GAIN",
+    taxable: true,
+    cnpsSubject: true,
+  });
 }
 
 export function itemTypeLabel(item: {

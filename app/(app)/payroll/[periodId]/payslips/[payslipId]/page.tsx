@@ -12,9 +12,21 @@ import { pathsFor } from "@/lib/auth/app-paths";
 import { requirePagePermission } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { formatFcfa, formatNumber, periodLabel, toIsoDate } from "@/lib/format";
-import { LINE_SECTIONS, PAYSLIP_TYPES, PERIOD_STATUS } from "@/lib/labels";
+import {
+  isNonImposablePayslipLine,
+  LINE_SECTIONS,
+  PAYSLIP_TYPES,
+  PERIOD_STATUS,
+  type PayrollPlanItemRef,
+} from "@/lib/labels";
 import { ensurePayslipFormulas, loadDefaultFormulas } from "@/lib/payroll/formula-catalog";
-import { loadRules } from "@/lib/payroll/service";
+import { formatLeaveDay } from "@/lib/payroll/leave-accrual";
+import { loadLeaveCounterBook } from "@/lib/payroll/leave-counters";
+import {
+  ensurePayslipNonImposableLines,
+  NON_IMPOSABLE_READY,
+} from "@/lib/payroll/non-imposable-lines";
+import { loadRules, periodBounds } from "@/lib/payroll/service";
 
 /** Auth + DB reads: Instant Navigations would flag every hop under the shell. */
 export const instant = false;
@@ -37,6 +49,15 @@ export default async function PayslipPage({
     include: { lines: { orderBy: { sortOrder: "asc" } }, period: true },
   });
   if (!payslip) notFound();
+
+  // Show the company non-imposable rubriques on the bulletin before the gestionnaire edits it.
+  if (await ensurePayslipNonImposableLines(session.organizationId, payslip.id)) {
+    const seeded = await db.payslip.findFirst({
+      where: { id: payslipId, periodId, organizationId: session.organizationId },
+      include: { lines: { orderBy: { sortOrder: "asc" } }, period: true },
+    });
+    if (seeded) payslip = seeded;
+  }
 
   const canEdit =
     session.permissions.has("payroll:validate") && payslip.period.status !== "CLOSED";
@@ -94,6 +115,34 @@ export default async function PayslipPage({
   }
   const identical = replay ? replay.totals.netPay.toString() === payslip.netPay.toString() : false;
 
+  const bounds = periodBounds(payslip.period.year, payslip.period.month);
+  const [leaveBook, planRows] = await Promise.all([
+    loadLeaveCounterBook(session.organizationId, [payslip.employeeId]),
+    db.payrollItem.findMany({
+      where: { organizationId: session.organizationId },
+      select: {
+        code: true,
+        label: true,
+        kind: true,
+        taxable: true,
+        cnpsSubject: true,
+        active: true,
+      },
+      orderBy: [{ sortOrder: "asc" }, { code: "asc" }],
+    }),
+  ]);
+  const leave = leaveBook.forPayslip(payslip.employeeId, bounds.end, snapshot.hireDate);
+  const planItems: PayrollPlanItemRef[] = planRows.map((item) => ({
+    code: item.code,
+    label: item.label,
+    kind: item.kind,
+    taxable: item.taxable,
+    cnpsSubject: item.cnpsSubject,
+    active: item.active,
+  }));
+  const isNonImposableLine = (line: { code: string; label: string; section: string }) =>
+    isNonImposablePayslipLine(line, planItems);
+
   const editLines = payslip.lines.map((l) => ({
     id: l.id,
     code: l.code,
@@ -137,7 +186,9 @@ export default async function PayslipPage({
         }
       />
 
-      {warnings.map((w) => (
+      {warnings
+        .filter((w) => w.code !== NON_IMPOSABLE_READY && w.message.trim())
+        .map((w) => (
         <Notice key={w.code} tone="warning" className="mb-3">
           {w.message}
         </Notice>
@@ -162,6 +213,26 @@ export default async function PayslipPage({
         <Stat label="Net à payer" value={formatFcfa(payslip.netPay)} hint="FCFA" />
       </div>
 
+      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+        <Stat
+          label="Congés acquis"
+          value={formatNumber(leave.accrued)}
+          hint="jours ouvrables depuis l'embauche"
+        />
+        <Stat label="Congés pris" value={formatNumber(leave.taken)} hint="jours" />
+        <Stat
+          label="Congés restants"
+          value={formatNumber(leave.remaining)}
+          hint={
+            leave.periods.length > 0
+              ? leave.periods
+                  .map((period) => `du ${formatLeaveDay(period.start)} au ${formatLeaveDay(period.end)}`)
+                  .join(" · ")
+              : "acquis − pris"
+          }
+        />
+      </div>
+
       <Card>
         <CardHeader
           title="Détail du calcul"
@@ -176,12 +247,14 @@ export default async function PayslipPage({
             key={`${payslip.id}-${payslip.lines.map((l) => `${l.id}:${l.amount}`).join("|")}`}
             payslipId={payslip.id}
             lines={editLines}
+            planItems={planItems}
           />
         ) : (
           <TableWrap>
             <Table>
               <thead>
                 <tr>
+                  <Th>N°</Th>
                   <Th>Libellé</Th>
                   <Th className="text-right">Base</Th>
                   <Th className="text-right">Taux / unité</Th>
@@ -192,7 +265,9 @@ export default async function PayslipPage({
               </thead>
               <tbody>
                 {ORDER.map((section) => {
-                  const lines = payslip.lines.filter((l) => l.section === section);
+                  const lines = payslip.lines.filter(
+                    (l) => l.section === section && !isNonImposableLine(l),
+                  );
                   if (lines.length === 0) return null;
                   return (
                     <SectionRows
@@ -205,6 +280,7 @@ export default async function PayslipPage({
                           key={l.id}
                           className={section.startsWith("EMPLOYER") ? "text-muted-foreground" : undefined}
                         >
+                          <Td className="font-mono text-xs">{l.code}</Td>
                           <Td>{l.label}</Td>
                           <Td className="num">{l.base ? formatNumber(l.base) : ""}</Td>
                           <Td className="num">{l.rate ? formatNumber(l.rate) : ""}</Td>
@@ -218,15 +294,38 @@ export default async function PayslipPage({
                     </SectionRows>
                   );
                 })}
+                <SectionRows title="Non imposable">
+                  {payslip.lines.filter(isNonImposableLine).length === 0 ? (
+                    <Tr>
+                      <Td colSpan={7} className="text-sm text-muted-foreground">
+                        Aucune ligne non imposable.
+                      </Td>
+                    </Tr>
+                  ) : (
+                    payslip.lines.filter(isNonImposableLine).map((l) => (
+                      <Tr key={l.id}>
+                        <Td className="font-mono text-xs">{l.code}</Td>
+                        <Td>{l.label}</Td>
+                        <Td className="num">{l.base ? formatNumber(l.base) : ""}</Td>
+                        <Td className="num">{l.rate ? formatNumber(l.rate) : ""}</Td>
+                        <Td className="font-mono text-xs text-muted-foreground">
+                          {l.formula?.trim() || "—"}
+                        </Td>
+                        <Td className="num font-medium">{formatFcfa(l.amount)}</Td>
+                        <Td className="text-xs text-muted-foreground">{l.note ?? ""}</Td>
+                      </Tr>
+                    ))
+                  )}
+                </SectionRows>
               </tbody>
               <tfoot>
                 <tr className="bg-muted/60 font-semibold">
-                  <Td colSpan={4}>Net à payer</Td>
+                  <Td colSpan={5}>Net à payer</Td>
                   <Td className="num">{formatFcfa(payslip.netPay, true)}</Td>
                   <Td />
                 </tr>
                 <tr className="text-muted-foreground">
-                  <Td colSpan={4}>Coût total employeur</Td>
+                  <Td colSpan={5}>Coût total employeur</Td>
                   <Td className="num">{formatFcfa(payslip.employerCost, true)}</Td>
                   <Td />
                 </tr>
@@ -312,7 +411,7 @@ function SectionRows({
     <>
       <tr>
         <td
-          colSpan={6}
+          colSpan={7}
           className={`border-b border-border bg-muted/40 px-3 py-1.5 text-xs font-semibold uppercase tracking-wide ${muted ? "text-muted-foreground" : "text-primary"}`}
         >
           {title}

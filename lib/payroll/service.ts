@@ -20,6 +20,7 @@ import {
   loadDefaultFormulas,
   totalsFromLines,
 } from "./formula-catalog";
+import { ensurePayslipNonImposableLines, ensurePeriodNonImposableLines } from "./non-imposable-lines";
 
 type SessionLike = Pick<AppSession, "organizationId" | "userId" | "displayName">;
 
@@ -382,6 +383,8 @@ export async function calculatePeriod(
     { timeout: 120_000, maxWait: 10_000 },
   );
 
+  await ensurePeriodNonImposableLines(orgId, periodId);
+
   return {
     calculated: payslipRows.length,
     failed,
@@ -721,6 +724,8 @@ export async function calculateEmployeePayslip(
       tx,
     );
   });
+
+  await ensurePayslipNonImposableLines(orgId, payslipId);
 
   return { payslipId };
 }

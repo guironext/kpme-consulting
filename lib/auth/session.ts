@@ -5,7 +5,7 @@ import { io } from "next/cache";
 import { auth, currentUser } from "@clerk/nextjs/server";
 import type { MembershipStatus, Role } from "@/generated/prisma/client";
 import { readActiveOrgCookie } from "@/lib/auth/active-org";
-import { db } from "@/lib/db";
+import { db, withDbRetry } from "@/lib/db";
 import { ForbiddenError, UnauthenticatedError } from "@/lib/errors";
 import {
   findPendingInvitationsForEmail,
@@ -61,11 +61,13 @@ const resolve = cache(async (): Promise<AccessState> => {
   const { userId } = await auth();
   if (!userId) return { status: "signed-out" };
 
-  const memberships = await db.membership.findMany({
-    where: { clerkUserId: userId },
-    include: { organization: { select: { id: true, name: true, legalName: true, sigle: true } } },
-    orderBy: { createdAt: "asc" },
-  });
+  const memberships = await withDbRetry(() =>
+    db.membership.findMany({
+      where: { clerkUserId: userId },
+      include: { organization: { select: { id: true, name: true, legalName: true, sigle: true } } },
+      orderBy: { createdAt: "asc" },
+    }),
+  );
 
   const actives = memberships.filter((m) => m.status === "ACTIVE");
   const preferredOrgId = await readActiveOrgCookie();
@@ -76,7 +78,7 @@ const resolve = cache(async (): Promise<AccessState> => {
     const orgLabel = active.organization.legalName || active.organization.sigle || active.organization.name;
     try {
       const { ensureAsciiPayrollItemCodes } = await import("@/lib/payroll/ascii-item-codes");
-      await ensureAsciiPayrollItemCodes(active.organization.id);
+      await withDbRetry(() => ensureAsciiPayrollItemCodes(active.organization.id));
     } catch (error) {
       console.error("[session] ascii payroll item codes", {
         organizationId: active.organization.id,
@@ -121,7 +123,7 @@ const resolve = cache(async (): Promise<AccessState> => {
     profile?.emailAddresses[0]?.emailAddress ??
     null;
 
-  const invitations = await findPendingInvitationsForEmail(email);
+  const invitations = await withDbRetry(() => findPendingInvitationsForEmail(email));
   if (invitations.length > 0) {
     return { status: "invited", userId, email, invitations };
   }
@@ -191,11 +193,13 @@ export async function listUserOrganizations(): Promise<UserOrganization[]> {
   await io();
   const { userId } = await auth();
   if (!userId) return [];
-  const rows = await db.membership.findMany({
-    where: { clerkUserId: userId, status: "ACTIVE" },
-    include: { organization: { select: { id: true, name: true, legalName: true, sigle: true } } },
-    orderBy: { createdAt: "asc" },
-  });
+  const rows = await withDbRetry(() =>
+    db.membership.findMany({
+      where: { clerkUserId: userId, status: "ACTIVE" },
+      include: { organization: { select: { id: true, name: true, legalName: true, sigle: true } } },
+      orderBy: { createdAt: "asc" },
+    }),
+  );
   return rows.map((m) => ({
     id: m.organization.id,
     name: m.organization.legalName || m.organization.sigle || m.organization.name,

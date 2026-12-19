@@ -106,7 +106,7 @@ async function main() {
   });
   assert.equal(slipA.gross.toString(), "334000");
   assert.equal(slipA.netPay.toString(), "286121"); // même cas de référence que le moteur
-  assert.equal(slipA.lines.find((l) => l.code === "ITS")?.amount.toString(), "27912");
+  assert.equal(slipA.lines.find((l) => l.code === "4010")?.amount.toString(), "27912");
   console.log("  ✓ bulletin de référence A = 286 121 FCFA net");
 
   const slipB = await db.payslip.findFirstOrThrow({ where: { periodId: period.id, employee: { matricule: "E002" } } });

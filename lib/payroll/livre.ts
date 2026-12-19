@@ -10,15 +10,16 @@ export async function loadLivre(organizationId: string, periodId: string) {
   });
 
   const rows = payslips.map((p) => {
-    const get = (code: string) => Number(p.lines.find((l) => l.code === code)?.amount ?? 0);
+    const get = (...codes: string[]) =>
+      Number(p.lines.find((l) => codes.includes(l.code))?.amount ?? 0);
     return {
       id: p.id,
       matricule: p.employee.matricule,
       name: `${p.employee.lastName} ${p.employee.firstName}`,
       gross: Number(p.gross),
       cnpsBase: Number(p.cnpsBase),
-      cnpsEmployee: get("CNPS_RETRAITE_S"),
-      cmuEmployee: get("CMU_S"),
+      cnpsEmployee: get("3030", "CNPS_RETRAITE_S"),
+      cmuEmployee: get("3040", "CMU_S"),
       its: Number(p.its),
       deductions: Number(p.deductions),
       netPay: Number(p.netPay),

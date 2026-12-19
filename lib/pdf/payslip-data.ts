@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
+import { loadLeaveCounterBook } from "@/lib/payroll/leave-counters";
+import { ensurePayslipNonImposableLines } from "@/lib/payroll/non-imposable-lines";
 import { periodBounds } from "@/lib/payroll/service";
 import type { PayslipPdfData } from "./payslip-document";
 
@@ -36,10 +38,22 @@ export async function loadPayslipsForPdf(where: Prisma.PayslipWhereInput, organi
 
   if (payslips.length === 0) return [];
 
-  const employeeIds = [...new Set(payslips.map((p) => p.employeeId))];
-  const years = [...new Set(payslips.map((p) => p.period.year))];
+  let seeded = false;
+  for (const payslip of payslips) {
+    if (await ensurePayslipNonImposableLines(organizationId, payslip.id)) seeded = true;
+  }
+  const payslipsWithLines = seeded
+    ? await db.payslip.findMany({
+        where: { ...where, organizationId },
+        include: { lines: { orderBy: { sortOrder: "asc" } }, period: true },
+        orderBy: { number: "asc" },
+      })
+    : payslips;
 
-  const [employees, leaveBalances, ytdRows] = await Promise.all([
+  const employeeIds = [...new Set(payslipsWithLines.map((p) => p.employeeId))];
+  const years = [...new Set(payslipsWithLines.map((p) => p.period.year))];
+
+  const [employees, leaveBook, ytdRows] = await Promise.all([
     db.employee.findMany({
       where: { organizationId, id: { in: employeeIds } },
       select: {
@@ -51,10 +65,7 @@ export async function loadPayslipsForPdf(where: Prisma.PayslipWhereInput, organi
         ibanLast4: true,
       },
     }),
-    db.leaveBalance.findMany({
-      where: { organizationId, employeeId: { in: employeeIds }, year: { in: years } },
-      include: { leaveType: { select: { code: true } } },
-    }),
+    loadLeaveCounterBook(organizationId, employeeIds),
     db.payslip.findMany({
       where: {
         organizationId,
@@ -77,19 +88,14 @@ export async function loadPayslipsForPdf(where: Prisma.PayslipWhereInput, organi
   ]);
 
   const employeeById = new Map(employees.map((e) => [e.id, e]));
-  const leaveByKey = new Map(
-    leaveBalances
-      .filter((b) => b.leaveType.code === "CP")
-      .map((b) => [`${b.employeeId}:${b.year}`, b] as const),
-  );
 
   const logo = logoDataUrl(org.logoMimeType, org.logoBytes) ?? (await defaultProductLogoDataUrl());
 
-  return payslips.map((p) => {
+  return payslipsWithLines.map((p) => {
     const live = employeeById.get(p.employeeId);
     const snapshot = p.employeeSnapshot as Record<string, string | null>;
     const bounds = periodBounds(p.period.year, p.period.month);
-    const leave = leaveByKey.get(`${p.employeeId}:${p.period.year}`);
+    const leave = leaveBook.forPayslip(p.employeeId, bounds.end, snapshot.hireDate);
     const ytd = ytdRows.filter(
       (r) =>
         r.employeeId === p.employeeId &&
@@ -148,13 +154,12 @@ export async function loadPayslipsForPdf(where: Prisma.PayslipWhereInput, organi
       yearBenefitsInKind: "0",
       yearHours: String(Number(monthHours) * monthsCount),
       yearOvertimeHours: "0",
-    }, leave
-      ? {
-          taken: leave.taken.toString(),
-          accrued: leave.accrued.toString(),
-          remaining: String(Math.max(0, Number(leave.accrued) - Number(leave.taken))),
-        }
-      : null);
+    }, {
+      taken: leave.taken,
+      accrued: leave.accrued,
+      remaining: leave.remaining,
+      periods: leave.periods,
+    });
   });
 }
 

@@ -16,7 +16,12 @@ import {
   parseDecimalInput,
   resolveLineFormula,
 } from "@/lib/payroll/line-formula";
-import { LINE_SECTIONS } from "@/lib/labels";
+import {
+  isNonImposablePayslipLine,
+  isNonSoumisePayrollItem,
+  LINE_SECTIONS,
+  type PayrollPlanItemRef,
+} from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 const ORDER = [
@@ -46,6 +51,15 @@ let tempSeq = 0;
 function newLineId() {
   tempSeq += 1;
   return `new:${Date.now()}-${tempSeq}`;
+}
+
+function nextAsciiCode(lines: Array<{ code: string }>): string {
+  const used = new Set(lines.map((l) => l.code.trim()).filter(Boolean));
+  for (let n = 9000; n <= 9999; n += 1) {
+    const code = String(n);
+    if (!used.has(code)) return code;
+  }
+  return String(Date.now()).slice(-10);
 }
 
 function buildVars(line: EditablePayslipLine, peers: EditablePayslipLine[]): Record<string, number> {
@@ -128,37 +142,57 @@ function recomputeAllLines(
   return { lines: working, errors: nextErrors };
 }
 
+function lineStaysNonImposable(
+  line: EditablePayslipLine,
+  planItems: ReadonlyArray<PayrollPlanItemRef>,
+  addedIds: ReadonlySet<string>,
+): boolean {
+  if (isNonImposablePayslipLine(line, planItems)) return true;
+  if (!addedIds.has(line.id)) return false;
+  const planItem = planItems.find((item) => item.code === line.code.trim());
+  return !(planItem && !isNonSoumisePayrollItem(planItem));
+}
+
 /** Full line editor: add, edit, delete, and apply calculation formulas into Montant. */
 export function PayslipEditForm({
   payslipId,
   lines: initialLines,
+  planItems,
 }: {
   payslipId: string;
   lines: EditablePayslipLine[];
+  planItems: PayrollPlanItemRef[];
 }) {
   // Auto-seed formulas (BASE * RATE / 100) and fill Montant on first render.
   const [boot] = useState(() => recomputeAllLines(initialLines));
   const [lines, setLines] = useState<EditablePayslipLine[]>(boot.lines);
   const [errors, setErrors] = useState<Record<string, string>>(boot.errors);
   const [amountFocusId, setAmountFocusId] = useState<string | null>(null);
+  const [nonImposableIds, setNonImposableIds] = useState<Set<string>>(() => new Set());
 
-  const payload = useMemo(
-    () =>
-      JSON.stringify({
-        lines: lines.map((l) => ({
-          id: l.id,
-          code: l.code,
-          label: l.label,
-          section: l.section,
-          base: l.base,
-          rate: l.rate,
-          amount: l.amount,
-          formula: normalizeFormula(l.formula),
-          note: l.note,
-        })),
-      }),
-    [lines],
-  );
+  const payload = useMemo(() => {
+    const isNonImposable = (line: EditablePayslipLine) =>
+      lineStaysNonImposable(line, planItems, nonImposableIds);
+    const ordered = [
+      ...ORDER.flatMap((section) =>
+        lines.filter((line) => line.section === section && !isNonImposable(line)),
+      ),
+      ...lines.filter(isNonImposable),
+    ];
+    return JSON.stringify({
+      lines: ordered.map((l) => ({
+        id: l.id,
+        code: l.code,
+        label: l.label,
+        section: l.section,
+        base: l.base,
+        rate: l.rate,
+        amount: l.amount,
+        formula: normalizeFormula(l.formula),
+        note: l.note,
+      })),
+    });
+  }, [lines, nonImposableIds, planItems]);
 
   function setLineError(id: string, error: string | null) {
     setErrors((prevErr) => {
@@ -230,7 +264,7 @@ export function PayslipEditForm({
       ...prev,
       {
         id: newLineId(),
-        code: `LIGNE_${prev.length + 1}`,
+        code: nextAsciiCode(prev),
         label: "Nouvelle ligne",
         section,
         base: "",
@@ -242,8 +276,42 @@ export function PayslipEditForm({
     ]);
   }
 
+  function addNonImposableLine() {
+    const id = newLineId();
+    setLines((prev) => {
+      const used = new Set(prev.map((line) => line.code.trim()));
+      const planItem = planItems.find(
+        (item) =>
+          item.active !== false &&
+          isNonSoumisePayrollItem(item) &&
+          !used.has(item.code),
+      );
+      return [
+        ...prev,
+        {
+          id,
+          code: planItem?.code ?? nextAsciiCode(prev),
+          label: planItem?.label ?? "Nouvelle ligne",
+          section: planItem?.kind === "DEDUCTION" ? "DEDUCTION" : "EARNING",
+          base: "",
+          rate: "",
+          amount: "0",
+          formula: "",
+          note: "",
+        },
+      ];
+    });
+    setNonImposableIds((prev) => new Set(prev).add(id));
+  }
+
   function removeLine(id: string) {
     setLines((prev) => (prev.length <= 1 ? prev : prev.filter((l) => l.id !== id)));
+    setNonImposableIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
     setErrors((prev) => {
       const copy = { ...prev };
       delete copy[id];
@@ -256,6 +324,8 @@ export function PayslipEditForm({
       <input type="hidden" name="payload" value={payload} />
       <PayslipEditFormFields
         lines={lines}
+        planItems={planItems}
+        nonImposableIds={nonImposableIds}
         errors={errors}
         amountFocusId={amountFocusId}
         setAmountFocusId={setAmountFocusId}
@@ -264,6 +334,7 @@ export function PayslipEditForm({
         applyAllFormulas={applyAllFormulas}
         removeLine={removeLine}
         addLine={addLine}
+        addNonImposableLine={addNonImposableLine}
       />
     </ActionForm>
   );
@@ -271,6 +342,8 @@ export function PayslipEditForm({
 
 function PayslipEditFormFields({
   lines,
+  planItems,
+  nonImposableIds,
   errors,
   amountFocusId,
   setAmountFocusId,
@@ -279,8 +352,11 @@ function PayslipEditFormFields({
   applyAllFormulas,
   removeLine,
   addLine,
+  addNonImposableLine,
 }: {
   lines: EditablePayslipLine[];
+  planItems: PayrollPlanItemRef[];
+  nonImposableIds: ReadonlySet<string>;
   errors: Record<string, string>;
   amountFocusId: string | null;
   setAmountFocusId: (id: string | null) => void;
@@ -289,6 +365,7 @@ function PayslipEditFormFields({
   applyAllFormulas: () => void;
   removeLine: (id: string) => void;
   addLine: (section: Section) => void;
+  addNonImposableLine: () => void;
 }) {
   const fieldErrors = useContext(FieldErrorsContext);
   const lineIndexById = useMemo(() => {
@@ -327,7 +404,7 @@ function PayslipEditFormFields({
         <Table>
           <thead>
             <tr>
-              <Th>Code</Th>
+              <Th>N°</Th>
               <Th>Libellé</Th>
               <Th>Section</Th>
               <Th className="text-right">Base</Th>
@@ -340,7 +417,11 @@ function PayslipEditFormFields({
           </thead>
           <tbody>
             {ORDER.map((section) => {
-              const sectionLines = lines.filter((l) => l.section === section);
+              const sectionLines = lines.filter(
+                (l) =>
+                  l.section === section &&
+                  !lineStaysNonImposable(l, planItems, nonImposableIds),
+              );
               const muted = section.startsWith("EMPLOYER");
               return (
                 <SectionBlock
@@ -356,199 +437,60 @@ function PayslipEditFormFields({
                       </Td>
                     </Tr>
                   ) : (
-                    sectionLines.map((l) => {
-                      const hasFormula = Boolean(l.formula.trim());
-                      const codeErr = serverError(l.id, "code");
-                      const labelErr = serverError(l.id, "label");
-                      const lineInvalid = lineHasServerError(l.id) || Boolean(errors[l.id]);
-                      return (
-                        <Tr
-                          key={l.id}
-                          className={cn(
-                            muted && !lineInvalid && "text-muted-foreground",
-                            lineInvalid && "bg-destructive/15 ring-1 ring-inset ring-destructive/40",
-                          )}
-                        >
-                          <Td>
-                            <Input
-                              value={l.code}
-                              onChange={(e) =>
-                                patchLine(l.id, {
-                                  code: e.target.value.replace(/[^A-Za-z0-9_]/g, ""),
-                                })
-                              }
-                              inputMode="text"
-                              autoCapitalize="characters"
-                              spellCheck={false}
-                              aria-label={`Code ${l.label}`}
-                              aria-invalid={Boolean(codeErr) || undefined}
-                              title="Lettres, chiffres ou _ (ex. 1000)"
-                              className={cn(
-                                "h-9 w-28 font-mono text-xs uppercase",
-                                codeErr && "border-destructive focus-visible:outline-destructive",
-                              )}
-                            />
-                            {codeErr ? (
-                              <p role="alert" className="mt-1 text-[11px] text-destructive">
-                                {codeErr}
-                              </p>
-                            ) : null}
-                          </Td>
-                          <Td>
-                            <Input
-                              value={l.label}
-                              onChange={(e) => patchLine(l.id, { label: e.target.value })}
-                              aria-label="Libellé"
-                              aria-invalid={Boolean(labelErr) || undefined}
-                              className={cn(
-                                "h-9 min-w-[10rem]",
-                                labelErr && "border-destructive focus-visible:outline-destructive",
-                              )}
-                            />
-                            {labelErr ? (
-                              <p role="alert" className="mt-1 text-[11px] text-destructive">
-                                {labelErr}
-                              </p>
-                            ) : null}
-                          </Td>
-                          <Td>
-                            <Select
-                              value={l.section}
-                              onChange={(e) => patchLine(l.id, { section: e.target.value as Section })}
-                              aria-label="Section"
-                              className="h-9 min-w-[9rem]"
-                            >
-                              {ORDER.map((s) => (
-                                <option key={s} value={s}>
-                                  {LINE_SECTIONS[s]}
-                                </option>
-                              ))}
-                            </Select>
-                          </Td>
-                          <Td className="text-right">
-                            <Input
-                              value={l.base}
-                              onChange={(e) => patchLine(l.id, { base: e.target.value })}
-                              inputMode="decimal"
-                              aria-label="Base"
-                              className="ml-auto h-9 w-28 text-right tabular-nums"
-                            />
-                          </Td>
-                          <Td className="text-right">
-                            <Input
-                              value={l.rate}
-                              onChange={(e) => patchLine(l.id, { rate: e.target.value })}
-                              inputMode="decimal"
-                              aria-label="Taux"
-                              className="ml-auto h-9 w-24 text-right tabular-nums"
-                            />
-                          </Td>
-                          <Td>
-                            <div className="flex min-w-[12rem] flex-col gap-1">
-                              <div className="flex items-center gap-1">
-                                <Input
-                                  value={l.formula}
-                                  onChange={(e) =>
-                                    patchLine(l.id, { formula: e.target.value }, { apply: false })
-                                  }
-                                  onBlur={() => applyFormula(l.id)}
-                                  placeholder="BASE * RATE / 100"
-                                  aria-label="Formule"
-                                  className="h-9 flex-1 font-mono text-xs"
-                                />
-                                <Button
-                                  type="button"
-                                  variant="secondary"
-                                  size="sm"
-                                  className="shrink-0 gap-1 px-2"
-                                  title="Recalculer Montant (conserve la formule)"
-                                  aria-label="Appliquer la formule"
-                                  onClick={() => applyFormula(l.id)}
-                                >
-                                  <Calculator className="size-3.5" aria-hidden />
-                                  <span className="hidden sm:inline">Appliquer</span>
-                                </Button>
-                              </div>
-                              {errors[l.id] ? (
-                                <p className="text-[11px] text-destructive">{errors[l.id]}</p>
-                              ) : null}
-                            </div>
-                          </Td>
-                          <Td className="text-right">
-                            <div className="ml-auto flex w-48 items-center justify-end gap-1.5">
-                              <Input
-                                value={
-                                  amountFocusId === l.id ? l.amount : formatAmountDisplay(l.amount)
-                                }
-                                onFocus={() => setAmountFocusId(l.id)}
-                                onBlur={() => {
-                                  setAmountFocusId(null);
-                                  // With a formula, Montant always comes from the formula (kept).
-                                  if (l.formula.trim()) {
-                                    applyFormula(l.id);
-                                    return;
-                                  }
-                                  const n = parseDecimalInput(l.amount);
-                                  if (n !== null) {
-                                    patchLine(
-                                      l.id,
-                                      { amount: String(Math.round(n)) },
-                                      { apply: false },
-                                    );
-                                  }
-                                }}
-                                onChange={(e) =>
-                                  patchLine(
-                                    l.id,
-                                    { amount: parseAmountInput(e.target.value) },
-                                    { apply: false },
-                                  )
-                                }
-                                inputMode="numeric"
-                                required
-                                aria-label="Montant en FCFA"
-                                className={cn(
-                                  "h-9 w-36 text-right tabular-nums",
-                                  hasFormula && "bg-primary-soft/40 font-semibold text-foreground",
-                                )}
-                                title={
-                                  hasFormula
-                                    ? "Résultat de la formule (conservée). Effacez la formule pour forcer un montant libre."
-                                    : "Montant en FCFA"
-                                }
-                              />
-                              <span className="shrink-0 text-xs font-medium text-muted-foreground">
-                                FCFA
-                              </span>
-                            </div>
-                          </Td>
-                          <Td>
-                            <Input
-                              value={l.note}
-                              onChange={(e) => patchLine(l.id, { note: e.target.value })}
-                              aria-label="Note"
-                              className="h-9 min-w-[7rem] text-xs"
-                            />
-                          </Td>
-                          <Td className="text-right">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              aria-label={`Supprimer ${l.label}`}
-                              disabled={lines.length <= 1}
-                              onClick={() => removeLine(l.id)}
-                            >
-                              <Trash2 className="size-4" aria-hidden />
-                            </Button>
-                          </Td>
-                        </Tr>
-                      );
-                    })
+                    sectionLines.map((l) => (
+                      <PayslipLineEditorRow
+                        key={l.id}
+                        line={l}
+                        muted={muted}
+                        canDelete={lines.length > 1}
+                        codeErr={serverError(l.id, "code")}
+                        labelErr={serverError(l.id, "label")}
+                        lineInvalid={lineHasServerError(l.id) || Boolean(errors[l.id])}
+                        formulaError={errors[l.id]}
+                        amountFocused={amountFocusId === l.id}
+                        setAmountFocusId={setAmountFocusId}
+                        patchLine={patchLine}
+                        applyFormula={applyFormula}
+                        removeLine={removeLine}
+                      />
+                    ))
                   )}
                 </SectionBlock>
               );
             })}
+            {(() => {
+              const nonImposableLines = lines.filter((l) =>
+                lineStaysNonImposable(l, planItems, nonImposableIds),
+              );
+              return (
+                <SectionBlock title="Non imposable" onAdd={addNonImposableLine}>
+                  {nonImposableLines.length === 0 ? (
+                    <Tr>
+                      <Td colSpan={9} className="text-sm text-muted-foreground">
+                        Aucune ligne — ajoutez-en une ci-dessous.
+                      </Td>
+                    </Tr>
+                  ) : (
+                    nonImposableLines.map((l) => (
+                      <PayslipLineEditorRow
+                        key={l.id}
+                        line={l}
+                        canDelete={lines.length > 1}
+                        codeErr={serverError(l.id, "code")}
+                        labelErr={serverError(l.id, "label")}
+                        lineInvalid={lineHasServerError(l.id) || Boolean(errors[l.id])}
+                        formulaError={errors[l.id]}
+                        amountFocused={amountFocusId === l.id}
+                        setAmountFocusId={setAmountFocusId}
+                        patchLine={patchLine}
+                        applyFormula={applyFormula}
+                        removeLine={removeLine}
+                      />
+                    ))
+                  )}
+                </SectionBlock>
+              );
+            })()}
           </tbody>
         </Table>
       </TableWrap>
@@ -597,5 +539,200 @@ function SectionBlock({
       </tr>
       {children}
     </>
+  );
+}
+
+function PayslipLineEditorRow({
+  line: l,
+  muted,
+  canDelete,
+  codeErr,
+  labelErr,
+  lineInvalid,
+  formulaError,
+  amountFocused,
+  setAmountFocusId,
+  patchLine,
+  applyFormula,
+  removeLine,
+}: {
+  line: EditablePayslipLine;
+  muted?: boolean;
+  canDelete: boolean;
+  codeErr?: string;
+  labelErr?: string;
+  lineInvalid: boolean;
+  formulaError?: string;
+  amountFocused: boolean;
+  setAmountFocusId: (id: string | null) => void;
+  patchLine: (id: string, patch: Partial<EditablePayslipLine>, opts?: { apply?: boolean }) => void;
+  applyFormula: (id: string) => void;
+  removeLine: (id: string) => void;
+}) {
+  const hasFormula = Boolean(l.formula.trim());
+  return (
+    <Tr
+      className={cn(
+        muted && !lineInvalid && "text-muted-foreground",
+        lineInvalid && "bg-destructive/15 ring-1 ring-inset ring-destructive/40",
+      )}
+    >
+      <Td>
+        <Input
+          value={l.code}
+          onChange={(e) =>
+            patchLine(l.id, {
+              code: e.target.value.replace(/\D/g, "").slice(0, 10),
+            })
+          }
+          inputMode="numeric"
+          spellCheck={false}
+          aria-label={`N° ${l.label}`}
+          aria-invalid={Boolean(codeErr) || undefined}
+          title="Code ASCII numérique (ex. 1000, 1020)"
+          className={cn(
+            "h-9 w-28 font-mono text-xs uppercase",
+            codeErr && "border-destructive focus-visible:outline-destructive",
+          )}
+        />
+        {codeErr ? (
+          <p role="alert" className="mt-1 text-[11px] text-destructive">
+            {codeErr}
+          </p>
+        ) : null}
+      </Td>
+      <Td>
+        <Input
+          value={l.label}
+          onChange={(e) => patchLine(l.id, { label: e.target.value })}
+          aria-label="Libellé"
+          aria-invalid={Boolean(labelErr) || undefined}
+          className={cn(
+            "h-9 min-w-[10rem]",
+            labelErr && "border-destructive focus-visible:outline-destructive",
+          )}
+        />
+        {labelErr ? (
+          <p role="alert" className="mt-1 text-[11px] text-destructive">
+            {labelErr}
+          </p>
+        ) : null}
+      </Td>
+      <Td>
+        <Select
+          value={l.section}
+          onChange={(e) => patchLine(l.id, { section: e.target.value as Section })}
+          aria-label="Section"
+          className="h-9 min-w-[9rem]"
+        >
+          {ORDER.map((s) => (
+            <option key={s} value={s}>
+              {LINE_SECTIONS[s]}
+            </option>
+          ))}
+        </Select>
+      </Td>
+      <Td className="text-right">
+        <Input
+          value={l.base}
+          onChange={(e) => patchLine(l.id, { base: e.target.value })}
+          inputMode="decimal"
+          aria-label="Base"
+          className="ml-auto h-9 w-28 text-right tabular-nums"
+        />
+      </Td>
+      <Td className="text-right">
+        <Input
+          value={l.rate}
+          onChange={(e) => patchLine(l.id, { rate: e.target.value })}
+          inputMode="decimal"
+          aria-label="Taux"
+          className="ml-auto h-9 w-24 text-right tabular-nums"
+        />
+      </Td>
+      <Td>
+        <div className="flex min-w-[12rem] flex-col gap-1">
+          <div className="flex items-center gap-1">
+            <Input
+              value={l.formula}
+              onChange={(e) => patchLine(l.id, { formula: e.target.value }, { apply: false })}
+              onBlur={() => applyFormula(l.id)}
+              placeholder="BASE * RATE / 100"
+              aria-label="Formule"
+              className="h-9 flex-1 font-mono text-xs"
+            />
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="shrink-0 gap-1 px-2"
+              title="Recalculer Montant (conserve la formule)"
+              aria-label="Appliquer la formule"
+              onClick={() => applyFormula(l.id)}
+            >
+              <Calculator className="size-3.5" aria-hidden />
+              <span className="hidden sm:inline">Appliquer</span>
+            </Button>
+          </div>
+          {formulaError ? <p className="text-[11px] text-destructive">{formulaError}</p> : null}
+        </div>
+      </Td>
+      <Td className="text-right">
+        <div className="ml-auto flex w-48 items-center justify-end gap-1.5">
+          <Input
+            value={amountFocused ? l.amount : formatAmountDisplay(l.amount)}
+            onFocus={() => setAmountFocusId(l.id)}
+            onBlur={() => {
+              setAmountFocusId(null);
+              // With a formula, Montant always comes from the formula (kept).
+              if (l.formula.trim()) {
+                applyFormula(l.id);
+                return;
+              }
+              const n = parseDecimalInput(l.amount);
+              if (n !== null) {
+                patchLine(l.id, { amount: String(Math.round(n)) }, { apply: false });
+              }
+            }}
+            onChange={(e) =>
+              patchLine(l.id, { amount: parseAmountInput(e.target.value) }, { apply: false })
+            }
+            inputMode="numeric"
+            required
+            aria-label="Montant en FCFA"
+            className={cn(
+              "h-9 w-36 text-right tabular-nums",
+              hasFormula && "bg-primary-soft/40 font-semibold text-foreground",
+            )}
+            title={
+              hasFormula
+                ? "Résultat de la formule (conservée). Effacez la formule pour forcer un montant libre."
+                : "Montant en FCFA"
+            }
+          />
+          <span className="shrink-0 text-xs font-medium text-muted-foreground">FCFA</span>
+        </div>
+      </Td>
+      <Td>
+        <Input
+          value={l.note}
+          onChange={(e) => patchLine(l.id, { note: e.target.value })}
+          aria-label="Note"
+          className="h-9 min-w-[7rem] text-xs"
+        />
+      </Td>
+      <Td className="text-right">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label={`Supprimer ${l.label}`}
+          disabled={!canDelete}
+          onClick={() => removeLine(l.id)}
+        >
+          <Trash2 className="size-4" aria-hidden />
+        </Button>
+      </Td>
+    </Tr>
   );
 }

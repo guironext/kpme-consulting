@@ -286,9 +286,8 @@ const editableLineSchema = z.object({
     .string()
     .trim()
     .min(1, "Code requis.")
-    .max(40)
-    // Numeric rubrique codes (e.g. "1000") are valid.
-    .regex(/^[A-Za-z0-9_]+$/, "Code : lettres, chiffres ou _ (ex. 1000, SALAIRE_BASE)."),
+    .max(10)
+    .regex(/^\d{1,10}$/, "N° ASCII numérique requis (ex. 1000, 1020)."),
   label: z.string().trim().min(1, "Libellé requis.").max(200),
   section: LINE_SECTIONS_ENUM,
   base: z.string().optional(),

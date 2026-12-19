@@ -1,4 +1,4 @@
-import { SYSTEM_LINE_CODES } from "./defaults";
+import { resolvePayslipSystemCodes } from "./line-codes";
 import { D, dec, max, min, roundFcfa, type Dec } from "./money";
 import {
   PayrollError,
@@ -105,6 +105,7 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
   const hourlyRate = baseSalary.div(monthlyHours);
 
   const itemsByCode = new Map<string, PayrollItemDef>(context.items.map((i) => [i.code, i]));
+  const lineCodes = resolvePayslipSystemCodes(context.items);
 
   // --- Earnings -----------------------------------------------------------
   const earnings: EarningEntry[] = [];
@@ -113,7 +114,7 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
   const baseAmount = round(baseSalary.mul(prorataRatio));
   earnings.push({
     line: {
-      code: SYSTEM_LINE_CODES.BASE_SALARY,
+      code: lineCodes.BASE_SALARY,
       label: "Salaire de base",
       section: "EARNING",
       base: baseSalary,
@@ -191,7 +192,7 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
     const amount = round(basis.mul(seniorityRate));
     earnings.push({
       line: {
-        code: SYSTEM_LINE_CODES.SENIORITY,
+        code: lineCodes.SENIORITY,
         label: "Prime d'ancienneté",
         section: "EARNING",
         base: basis,
@@ -264,7 +265,7 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
   const pensionBase = min(cnpsBase, c.pensionCeiling);
   const pensionEmployee = round(pensionBase.mul(c.pensionEmployeeRate));
   lines.push({
-    code: SYSTEM_LINE_CODES.CNPS_PENSION_EMPLOYEE,
+    code: lineCodes.CNPS_PENSION_EMPLOYEE,
     label: "CNPS – Retraite (part salariale)",
     section: "EMPLOYEE_CONTRIBUTION",
     base: pensionBase,
@@ -278,7 +279,7 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
     rules.cmu.employeeAmount.plus(rules.cmu.perBeneficiaryAmount.mul(beneficiaries)),
   );
   lines.push({
-    code: SYSTEM_LINE_CODES.CMU_EMPLOYEE,
+    code: lineCodes.CMU_EMPLOYEE,
     label: "CMU (part salariale)",
     section: "EMPLOYEE_CONTRIBUTION",
     base: null,
@@ -319,7 +320,7 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
   const its = showItsAndRcf ? itsBeforeRcf.minus(itsFamilyReduction) : new D(0);
   if (showItsAndRcf) {
     lines.push({
-      code: SYSTEM_LINE_CODES.ITS,
+      code: lineCodes.ITS,
       label: "Impôt sur traitements et salaires (ITS)",
       section: "TAX",
       base: itsBase,
@@ -330,7 +331,7 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
     });
     if (itsFamilyReduction.greaterThan(0)) {
       lines.push({
-        code: SYSTEM_LINE_CODES.FAMILY_TAX_REDUCTION,
+        code: lineCodes.FAMILY_TAX_REDUCTION,
         label: "Réduction pour charges de famille (RCF)",
         section: "TAX",
         base: taxParts,
@@ -345,7 +346,7 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
   // --- Deductions -----------------------------------------------------------
   if (inKindTotal.greaterThan(0)) {
     lines.push({
-      code: SYSTEM_LINE_CODES.IN_KIND_DEDUCTION,
+      code: lineCodes.IN_KIND_DEDUCTION,
       label: "Avantages en nature (déduction)",
       section: "DEDUCTION",
       base: null,
@@ -365,7 +366,7 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
 
   const pensionEmployer = round(pensionBase.mul(c.pensionEmployerRate));
   employerLines.push({
-    code: SYSTEM_LINE_CODES.CNPS_PENSION_EMPLOYER,
+    code: lineCodes.CNPS_PENSION_EMPLOYER,
     label: "CNPS – Retraite (part patronale)",
     section: "EMPLOYER_CONTRIBUTION",
     base: pensionBase,
@@ -374,7 +375,7 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
     sortOrder: 300,
   });
   employerLines.push({
-    code: SYSTEM_LINE_CODES.CNPS_FAMILY,
+    code: lineCodes.CNPS_FAMILY,
     label: "CNPS – Prestations familiales",
     section: "EMPLOYER_CONTRIBUTION",
     base: familyBase,
@@ -383,7 +384,7 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
     sortOrder: 301,
   });
   employerLines.push({
-    code: SYSTEM_LINE_CODES.CNPS_MATERNITY,
+    code: lineCodes.CNPS_MATERNITY,
     label: "CNPS – Maternité",
     section: "EMPLOYER_CONTRIBUTION",
     base: maternityBase,
@@ -392,7 +393,7 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
     sortOrder: 302,
   });
   employerLines.push({
-    code: SYSTEM_LINE_CODES.CNPS_WORK_ACCIDENT,
+    code: lineCodes.CNPS_WORK_ACCIDENT,
     label: "CNPS – Accidents du travail",
     section: "EMPLOYER_CONTRIBUTION",
     base: accidentBase,
@@ -401,7 +402,7 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
     sortOrder: 303,
   });
   employerLines.push({
-    code: SYSTEM_LINE_CODES.CMU_EMPLOYER,
+    code: lineCodes.CMU_EMPLOYER,
     label: "CMU (part patronale)",
     section: "EMPLOYER_CONTRIBUTION",
     base: null,
@@ -411,7 +412,7 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
   });
   const taxBase = taxableGross;
   employerLines.push({
-    code: SYSTEM_LINE_CODES.APPRENTICESHIP_TAX,
+    code: lineCodes.APPRENTICESHIP_TAX,
     label: "Taxe d'apprentissage",
     section: "EMPLOYER_TAX",
     base: taxBase,
@@ -420,7 +421,7 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
     sortOrder: 400,
   });
   employerLines.push({
-    code: SYSTEM_LINE_CODES.CONTINUING_TRAINING_TAX,
+    code: lineCodes.CONTINUING_TRAINING_TAX,
     label: "Formation professionnelle continue (FDFP)",
     section: "EMPLOYER_TAX",
     base: taxBase,

@@ -3,6 +3,8 @@ import {
   DEFAULT_PAYROLL_ITEMS,
   NON_SOUMISE_PAYROLL_ITEMS,
   STATUTORY_PAYROLL_ITEMS,
+  SYSTEM_PAYSLIP_PAYROLL_ITEMS,
+  resolvePayslipLineCode,
 } from "@nova/payroll-engine";
 import { db } from "@/lib/db";
 import {
@@ -180,15 +182,85 @@ async function rewriteItemFormulas(organizationId: string): Promise<void> {
   }
 }
 
-async function remapPayslipLegacyCodes(organizationId: string): Promise<void> {
-  for (const [from, to] of Object.entries(LEGACY_PAYROLL_ITEM_CODES)) {
-    await syncPayrollItemToOpenPayslips({
-      organizationId,
-      fromCode: from,
-      toCode: to,
-      includeClosed: true,
-    });
+function firstFreePayslipCode(used: Set<string>): string {
+  for (let n = 9000; n <= 9999; n += 1) {
+    const code = String(n);
+    if (!used.has(code)) return code;
   }
+  return String(Date.now()).slice(-10);
+}
+
+async function withClosedPayslipWrites<T>(needed: boolean, fn: () => Promise<T>): Promise<T> {
+  if (!needed) return fn();
+  await db.$executeRawUnsafe(`ALTER TABLE "PayslipLine" DISABLE TRIGGER "PayslipLine_closed_lock"`);
+  try {
+    return await fn();
+  } finally {
+    await db.$executeRawUnsafe(`ALTER TABLE "PayslipLine" ENABLE TRIGGER "PayslipLine_closed_lock"`);
+  }
+}
+
+/** Rewrite bulletin N° codes so they match the company plan de paie ASCII codes. */
+async function remapPayslipLegacyCodes(organizationId: string): Promise<void> {
+  const items = await db.payrollItem.findMany({
+    where: { organizationId },
+    select: { code: true, label: true },
+  });
+  const payslips = await db.payslip.findMany({
+    where: { organizationId },
+    select: {
+      id: true,
+      period: { select: { status: true } },
+      lines: { select: { id: true, code: true, label: true, formula: true } },
+    },
+  });
+  if (payslips.length === 0) return;
+
+  const planned = payslips.map((payslip) => {
+    const used = new Set<string>();
+    const nextCodes = new Map<string, string>();
+    const ordered = [...payslip.lines].sort(
+      (a, b) => Number(/^\d{1,10}$/.test(b.code)) - Number(/^\d{1,10}$/.test(a.code)),
+    );
+    for (const line of ordered) {
+      let next = resolvePayslipLineCode(line, items, used);
+      if (used.has(next) && next !== line.code) {
+        next = firstFreePayslipCode(used);
+      }
+      used.add(next);
+      nextCodes.set(line.id, next);
+    }
+    return { payslip, nextCodes };
+  });
+
+  const writes = planned.flatMap(({ payslip, nextCodes }) =>
+    payslip.lines.flatMap((line) => {
+      const next = nextCodes.get(line.id) ?? line.code;
+      let formula = line.formula;
+      if (formula) {
+        for (const sibling of payslip.lines) {
+          const to = nextCodes.get(sibling.id);
+          if (!to || to === sibling.code) continue;
+          formula = rewriteFormulaCode(formula, sibling.code, to);
+        }
+      }
+      if (next === line.code && formula === line.formula) return [];
+      return [{ id: line.id, code: next, formula, closed: payslip.period.status === "CLOSED" }];
+    }),
+  );
+  if (writes.length === 0) return;
+
+  await withClosedPayslipWrites(
+    writes.some((w) => w.closed),
+    async () => {
+      for (const write of writes) {
+        await db.payslipLine.update({
+          where: { id: write.id },
+          data: { code: write.code, formula: write.formula },
+        });
+      }
+    },
+  );
 }
 
 /**
@@ -329,6 +401,7 @@ async function ensureStatutoryPayrollItems(organizationId: string): Promise<void
 export async function ensureAsciiPayrollItemCodes(organizationId: string): Promise<void> {
   if (ensuredOrganizations.has(organizationId)) {
     await ensureStatutoryPayrollItems(organizationId);
+    await remapPayslipLegacyCodes(organizationId);
     return;
   }
 

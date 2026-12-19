@@ -1,4 +1,9 @@
 export { calculate, fullYearsBetween } from "./calculate";
+export {
+  isAsciiPayslipCode,
+  resolvePayslipLineCode,
+  resolvePayslipSystemCodes,
+} from "./line-codes";
 export { buildRules, RULE_CODES } from "./rules";
 export type {
   LegalRuleRow,
@@ -13,6 +18,7 @@ export {
   DEFAULT_FAMILY_REDUCTIONS,
   DEFAULT_PAYROLL_ITEMS,
   STATUTORY_PAYROLL_ITEMS,
+  SYSTEM_PAYSLIP_PAYROLL_ITEMS,
   NON_SOUMISE_PAYROLL_ITEMS,
   DEFAULTS_EFFECTIVE_FROM,
   SYSTEM_LINE_CODES,

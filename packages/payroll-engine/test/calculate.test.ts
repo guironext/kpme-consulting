@@ -66,14 +66,14 @@ describe("calculate – reference case A (300 000, 3 ans, transport)", () => {
   });
 
   it("computes employee contributions", () => {
-    expect(amount(result, "CNPS_RETRAITE_S")).toBe("19467"); // 309000 × 6.3 %
-    expect(amount(result, "CMU_S")).toBe("500");
+    expect(amount(result, "3030")).toBe("19467"); // 309000 × 6.3 %
+    expect(amount(result, "3040")).toBe("500");
   });
 
   it("computes ITS on 80 % of the taxable gross", () => {
     expect(result.totals.itsBase.toString()).toBe("247200");
     // (240000-75000) × 16 % + (247200-240000) × 21 % = 26400 + 1512
-    expect(amount(result, "ITS")).toBe("27912");
+    expect(amount(result, "4010")).toBe("27912");
   });
 
   it("computes the net pay", () => {
@@ -82,18 +82,18 @@ describe("calculate – reference case A (300 000, 3 ans, transport)", () => {
   });
 
   it("computes employer charges with ceilings and explicit rounding", () => {
-    expect(amount(result, "CNPS_RETRAITE_P")).toBe("23793"); // 309000 × 7.7 %
-    expect(amount(result, "CNPS_PF")).toBe("4313"); // 75000 × 5.75 % = 4312.5 → half up
-    expect(amount(result, "CNPS_MAT")).toBe("563"); // 75000 × 0.75 % = 562.5 → half up
-    expect(amount(result, "CNPS_AT")).toBe("1500"); // 75000 × 2 %
-    expect(amount(result, "CMU_P")).toBe("500");
-    expect(amount(result, "TAXE_APPRENTISSAGE")).toBe("1236");
-    expect(amount(result, "FDFP")).toBe("3708");
+    expect(amount(result, "3034")).toBe("23793"); // 309000 × 7.7 %
+    expect(amount(result, "3031")).toBe("4313"); // 75000 × 5.75 % = 4312.5 → half up
+    expect(amount(result, "3032")).toBe("563"); // 75000 × 0.75 % = 562.5 → half up
+    expect(amount(result, "3033")).toBe("1500"); // 75000 × 2 %
+    expect(amount(result, "3041")).toBe("500");
+    expect(amount(result, "2040")).toBe("1236");
+    expect(amount(result, "2021")).toBe("3708");
     expect(result.totals.employerCost.toString()).toBe("369613");
   });
 
   it("keeps base, rate and amount on contribution lines (explainability)", () => {
-    const line = result.lines.find((l) => l.code === "CNPS_RETRAITE_S");
+    const line = result.lines.find((l) => l.code === "3030");
     expect(line?.base?.toString()).toBe("309000");
     expect(line?.rate?.toString()).toBe("6.3");
   });
@@ -113,10 +113,10 @@ describe("calculate – family reduction and CMU dependants", () => {
     // 26400 + 117600 + 11520 = 155520, minus 22000 for 3 parts
     expect(result.itsFamilyReduction.toString()).toBe("22000");
     // ITS line = amount before RCF; RCF is a separate credit line; totals.its is net.
-    expect(amount(result, "ITS")).toBe("155520");
-    expect(amount(result, "RCF")).toBe("-22000");
+    expect(amount(result, "4010")).toBe("155520");
+    expect(amount(result, "4011")).toBe("-22000");
     expect(result.totals.its.toString()).toBe("133520");
-    expect(amount(result, "CMU_S")).toBe("2500");
+    expect(amount(result, "3040")).toBe("2500");
     expect(result.totals.netPay.toString()).toBe("857200");
   });
 
@@ -126,8 +126,8 @@ describe("calculate – family reduction and CMU dependants", () => {
       rules,
     );
     expect(result.totals.its.toString()).toBe("0");
-    expect(result.lines.find((l) => l.code === "ITS")).toBeUndefined();
-    expect(result.lines.find((l) => l.code === "RCF")).toBeUndefined();
+    expect(result.lines.find((l) => l.code === "4010")).toBeUndefined();
+    expect(result.lines.find((l) => l.code === "4011")).toBeUndefined();
   });
 });
 
@@ -135,7 +135,7 @@ describe("calculate – ceilings", () => {
   it("caps the CNPS pension base at the legal ceiling (case C)", () => {
     const result = calculate(context({ baseSalary: 3_000_000 }), rules);
     expect(result.totals.cnpsBase.toString()).toBe("3000000");
-    const pension = result.lines.find((l) => l.code === "CNPS_RETRAITE_S");
+    const pension = result.lines.find((l) => l.code === "3030");
     expect(pension?.base?.toString()).toBe("1647315");
     expect(pension?.amount.toString()).toBe("103781"); // 103 780.845 → half up
   });
@@ -190,7 +190,7 @@ describe("calculate – elements", () => {
       rules,
     );
     expect(result.totals.gross.toString()).toBe("320000");
-    expect(amount(result, "AVN_RETENUE")).toBe("20000");
+    expect(amount(result, "2070")).toBe("20000");
     const without = calculate(context(), rules);
     // Same net except for the extra taxes/contributions caused by the benefit.
     expect(result.totals.netPay.lessThan(without.totals.netPay)).toBe(true);

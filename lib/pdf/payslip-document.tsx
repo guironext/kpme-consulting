@@ -60,6 +60,7 @@ export interface PayslipPdfData {
     taken: string;
     remaining: string;
     accrued: string;
+    periods?: Array<{ start: string; end: string }>;
   } | null;
 }
 
@@ -83,48 +84,49 @@ Font.register({
 
 const s = StyleSheet.create({
   page: {
-    paddingTop: 16,
-    paddingHorizontal: 16,
-    paddingBottom: 14,
-    fontSize: 7.5,
+    paddingTop: 12,
+    paddingHorizontal: 12,
+    paddingBottom: 10,
+    fontSize: 8,
     fontFamily: "ArialNarrow",
     color: BLACK,
+    flexDirection: "column",
   },
 
-  header: { flexDirection: "row", justifyContent: "space-between", marginBottom: 2 },
+  header: { flexDirection: "row", justifyContent: "space-between", marginBottom: 3 },
   brand: { flexDirection: "row", gap: 8, width: "54%" },
-  logo: { width: 70, height: 48, objectFit: "contain" },
-  companyName: { fontSize: 11, fontFamily: "ArialNarrow", fontWeight: "bold", letterSpacing: 0.2 },
-  companyMeta: { fontSize: 7, marginTop: 1.5, color: GRAY },
+  logo: { width: 78, height: 52, objectFit: "contain" },
+  companyName: { fontSize: 12, fontFamily: "ArialNarrow", fontWeight: "bold", letterSpacing: 0.2 },
+  companyMeta: { fontSize: 7.5, marginTop: 1.5, color: GRAY },
   titleWrap: { width: "44%", alignItems: "flex-end" },
-  title: { fontSize: 20, fontFamily: "ArialNarrow", fontWeight: "bold", letterSpacing: 1.2 },
-  periodLine: { fontSize: 8.5, marginTop: 4, textAlign: "right" },
-  provisional: { marginTop: 3, color: "#b00000", fontFamily: "ArialNarrow", fontWeight: "bold", fontSize: 8 },
+  title: { fontSize: 22, fontFamily: "ArialNarrow", fontWeight: "bold", letterSpacing: 1.2 },
+  periodLine: { fontSize: 9, marginTop: 4, textAlign: "right" },
+  provisional: { marginTop: 3, color: "#b00000", fontFamily: "ArialNarrow", fontWeight: "bold", fontSize: 8.5 },
 
-  hair: { borderBottomWidth: 0.6, borderBottomColor: BLUE, borderBottomStyle: "dotted", marginVertical: 4 },
+  hair: { borderBottomWidth: 0.6, borderBottomColor: BLUE, borderBottomStyle: "dotted", marginVertical: 5 },
 
-  mid: { flexDirection: "row", marginTop: 2, marginBottom: 6, gap: 10 },
+  mid: { flexDirection: "row", marginTop: 2, marginBottom: 7, gap: 10 },
   leftInfo: { flex: 1.15 },
-  conv: { fontSize: 7.5, marginBottom: 4, color: MUTED },
+  conv: { fontSize: 8, marginBottom: 5, color: MUTED },
   infoGrid: { flexDirection: "row", gap: 6 },
   infoCol: { flex: 1 },
-  infoLine: { flexDirection: "row", marginBottom: 2.4 },
-  infoLabel: { width: 72, fontSize: 7, color: MUTED },
-  infoValue: { flex: 1, fontSize: 7.5, fontFamily: "ArialNarrow", fontWeight: "bold" },
+  infoLine: { flexDirection: "row", marginBottom: 3 },
+  infoLabel: { width: 74, fontSize: 7.5, color: MUTED },
+  infoValue: { flex: 1, fontSize: 8, fontFamily: "ArialNarrow", fontWeight: "bold" },
   addressBox: {
-    width: 200,
+    width: 210,
     borderWidth: 1,
     borderColor: BLUE,
     borderStyle: "dotted",
     backgroundColor: BLUE_SOFT,
-    paddingVertical: 7,
+    paddingVertical: 8,
     paddingHorizontal: 8,
-    minHeight: 78,
+    minHeight: 86,
   },
-  addressName: { fontSize: 9.5, fontFamily: "ArialNarrow", fontWeight: "bold", marginBottom: 4 },
-  addressLine: { fontSize: 7.5, marginBottom: 2 },
+  addressName: { fontSize: 10.5, fontFamily: "ArialNarrow", fontWeight: "bold", marginBottom: 4 },
+  addressLine: { fontSize: 8, marginBottom: 2 },
 
-  table: { borderWidth: 0.7, borderColor: RULE },
+  table: { borderWidth: 0.7, borderColor: RULE, flexGrow: 1 },
   dualHead: { flexDirection: "row", borderBottomWidth: 0.6, borderBottomColor: RULE },
   dualPad: { width: "42%" },
   dualSal: {
@@ -156,16 +158,16 @@ const s = StyleSheet.create({
     backgroundColor: BLUE_SOFT,
   },
   th: {
-    fontSize: 6.5,
+    fontSize: 7,
     fontFamily: "ArialNarrow",
     fontWeight: "bold",
-    paddingVertical: 2.5,
+    paddingVertical: 3,
     paddingHorizontal: 2,
     textAlign: "center",
   },
-  tr: { flexDirection: "row", minHeight: 11 },
-  td: { fontSize: 7, paddingVertical: 1.4, paddingHorizontal: 2 },
-  tdCode: { fontSize: 7, paddingVertical: 1.4, paddingHorizontal: 2, fontFamily: "ArialNarrow", fontWeight: "bold" },
+  tr: { flexDirection: "row", minHeight: 13.5 },
+  td: { fontSize: 7.2, paddingVertical: 2, paddingHorizontal: 2 },
+  tdCode: { fontSize: 7.2, paddingVertical: 2, paddingHorizontal: 2, fontFamily: "ArialNarrow", fontWeight: "bold" },
   vRule: { borderLeftWidth: 0.4, borderLeftColor: COL },
   left: { textAlign: "left" },
   right: { textAlign: "right" },
@@ -173,14 +175,14 @@ const s = StyleSheet.create({
   bold: { fontFamily: "ArialNarrow", fontWeight: "bold" },
 
   cCode: { width: "6%" },
-  cDes: { width: "23%" },
-  cNb: { width: "6%" },
-  cBase: { width: "12%" },
-  cTauxS: { width: "8%" },
-  cGain: { width: "11%" },
-  cRetS: { width: "9%" },
-  cTauxP: { width: "10%" },
-  cRetP: { width: "15%" },
+  cDes: { width: "20%" },
+  cNb: { width: "5%" },
+  cBase: { width: "10%" },
+  cTauxS: { width: "6%" },
+  cGain: { width: "14%" },
+  cRetS: { width: "13%" },
+  cTauxP: { width: "7%" },
+  cRetP: { width: "19%" },
 
   totalRow: {
     flexDirection: "row",
@@ -188,12 +190,12 @@ const s = StyleSheet.create({
     borderTopColor: RULE,
     borderBottomWidth: 0.7,
     borderBottomColor: RULE,
-    minHeight: 13,
+    minHeight: 16,
     alignItems: "center",
   },
   totalLabel: {
     width: "47%",
-    fontSize: 8,
+    fontSize: 8.5,
     fontFamily: "ArialNarrow",
     fontWeight: "bold",
     paddingVertical: 2,
@@ -202,11 +204,11 @@ const s = StyleSheet.create({
   totalBox: {
     borderWidth: 0.9,
     borderColor: RULE,
-    paddingVertical: 1,
-    paddingHorizontal: 3,
+    paddingVertical: 1.5,
+    paddingHorizontal: 2,
     fontFamily: "ArialNarrow",
     fontWeight: "bold",
-    fontSize: 8,
+    fontSize: 7.2,
     textAlign: "right",
   },
 
@@ -224,11 +226,11 @@ const s = StyleSheet.create({
   },
   cumulsHead: { flexDirection: "row", backgroundColor: BLUE_SOFT, borderBottomWidth: 0.5, borderBottomColor: RULE },
   cumulsRow: { flexDirection: "row", borderBottomWidth: 0.35, borderBottomColor: COL },
-  cumLab: { width: "12%", paddingVertical: 2, paddingHorizontal: 3, fontSize: 6.5, fontFamily: "ArialNarrow", fontWeight: "bold" },
-  cumCell: { width: "12.57%", paddingVertical: 2, paddingHorizontal: 2, fontSize: 6.3, textAlign: "right", borderLeftWidth: 0.35, borderLeftColor: COL },
+  cumLab: { width: "11%", paddingVertical: 3, paddingHorizontal: 3, fontSize: 6.5, fontFamily: "ArialNarrow", fontWeight: "bold" },
+  cumCell: { width: "12.71%", paddingVertical: 3, paddingHorizontal: 1.5, fontSize: 5.6, textAlign: "right", borderLeftWidth: 0.35, borderLeftColor: COL },
   cumHeadCell: {
-    width: "12.57%",
-    paddingVertical: 2,
+    width: "12.71%",
+    paddingVertical: 2.5,
     paddingHorizontal: 1,
     fontSize: 5.6,
     textAlign: "center",
@@ -238,24 +240,24 @@ const s = StyleSheet.create({
     borderLeftColor: COL,
   },
   netBox: {
-    width: 118,
+    width: 132,
     borderWidth: 1.6,
     borderColor: RULE,
     paddingVertical: 12,
-    paddingHorizontal: 6,
+    paddingHorizontal: 5,
     justifyContent: "center",
     alignItems: "center",
     backgroundColor: BLUE_SOFT,
   },
   netLabel: { fontSize: 9, fontFamily: "ArialNarrow", fontWeight: "bold", marginBottom: 6, letterSpacing: 0.4 },
-  netValue: { fontSize: 14, fontFamily: "ArialNarrow", fontWeight: "bold" },
+  netValue: { fontSize: 11, fontFamily: "ArialNarrow", fontWeight: "bold", textAlign: "center" },
 
-  footRow: { flexDirection: "row", marginTop: 6, gap: 5 },
+  footRow: { flexDirection: "row", marginTop: 7, gap: 5 },
   leaveBox: { flex: 1.15, borderWidth: 0.7, borderColor: RULE },
-  leaveDates: { flex: 0.95, borderWidth: 0.7, borderColor: RULE, padding: 4, minHeight: 52 },
-  signBox: { width: 145, borderWidth: 0.7, borderColor: RULE, padding: 4, minHeight: 52 },
-  leaveCell: { paddingVertical: 1.8, paddingHorizontal: 3, borderBottomWidth: 0.3, borderBottomColor: COL, fontSize: 6.5 },
-  legal: { marginTop: 7, fontSize: 6.2, color: MUTED, maxWidth: "78%" },
+  leaveDates: { flex: 0.95, borderWidth: 0.7, borderColor: RULE, padding: 5, minHeight: 62 },
+  signBox: { width: 150, borderWidth: 0.7, borderColor: RULE, padding: 5, minHeight: 62 },
+  leaveCell: { paddingVertical: 2.2, paddingHorizontal: 3, borderBottomWidth: 0.3, borderBottomColor: COL, fontSize: 7 },
+  legal: { marginTop: 6, fontSize: 6.5, color: MUTED },
 });
 
 function shortDate(iso: string | null | undefined): string {
@@ -281,19 +283,26 @@ function seniority(hireIso: string | null | undefined, asOfIso: string): string 
   return `${years} an(s) et ${rem} mois`;
 }
 
-/** Sage-style amount: no thousands separator. */
-function amt(value: string | number | null | undefined): string {
+/** Payslip money amount: 10 000F CFA. */
+function fcfa(value: string | number | null | undefined): string {
   if (value === null || value === undefined || value === "") return "";
   const n = Number(value);
   if (!Number.isFinite(n)) return "";
-  return String(Math.round(n));
+  const grouped = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 })
+    .format(Math.round(n))
+    .replace(/[\u202f\u00a0]/g, " ");
+  return `${grouped}F CFA`;
 }
 
 function baseFmt(value: string | null | undefined): string {
   if (!value) return "";
   const n = Number(value);
   if (!Number.isFinite(n)) return "";
-  return n.toFixed(3).replace(".", ",");
+  const [integer, decimals] = n.toFixed(3).split(".");
+  const grouped = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 })
+    .format(Number(integer))
+    .replace(/[\u202f\u00a0]/g, " ");
+  return `${grouped},${decimals}`;
 }
 
 function rateFmt(value: string | null | undefined): string {
@@ -301,6 +310,11 @@ function rateFmt(value: string | null | undefined): string {
   const n = Number(value);
   if (!Number.isFinite(n)) return "";
   return n.toFixed(4).replace(".", ",");
+}
+
+function formatLeaveDay(iso: string): string {
+  const [year, month, day] = iso.slice(0, 10).split("-");
+  return `${day}/${month}/${year.slice(2)}`;
 }
 
 function hoursFmt(value: string | null | undefined): string {
@@ -370,20 +384,20 @@ function mergeLines(lines: PayslipPdfData["lines"]): MergedRow[] {
     if (l.base) row.base = baseFmt(l.base);
     if (isGain) {
       if (l.rate) row.tauxS = rateFmt(l.rate);
-      row.gain = amt(Math.abs(amount));
+      row.gain = fcfa(Math.abs(amount));
     } else if (isEmp) {
       row.kind = "charge";
       if (l.rate) row.tauxS = rateFmt(l.rate);
       if (amount < 0) {
-        row.gain = amt(Math.abs(amount));
+        row.gain = fcfa(Math.abs(amount));
         row.retS = "";
       } else {
-        row.retS = amt(amount);
+        row.retS = fcfa(amount);
       }
     } else if (isPat) {
       row.kind = "charge";
       if (l.rate) row.tauxP = rateFmt(l.rate);
-      row.retP = amt(amount);
+      row.retP = fcfa(amount);
       if (!row.label) row.label = l.label;
     }
   }
@@ -438,20 +452,20 @@ function PayslipPage({ data }: { data: PayslipPdfData }) {
   ] as const;
 
   const periodVals = [
-    amt(data.cumuls.periodGross),
-    amt(data.cumuls.periodEmployeeCharges),
-    amt(data.cumuls.periodEmployerCharges),
-    amt(data.cumuls.periodBenefitsInKind),
-    amt(data.cumuls.periodNetTaxable),
+    fcfa(data.cumuls.periodGross),
+    fcfa(data.cumuls.periodEmployeeCharges),
+    fcfa(data.cumuls.periodEmployerCharges),
+    fcfa(data.cumuls.periodBenefitsInKind),
+    fcfa(data.cumuls.periodNetTaxable),
     hoursFmt(data.cumuls.periodHours) || data.cumuls.periodHours,
     hoursFmt(data.cumuls.periodOvertimeHours) || data.cumuls.periodOvertimeHours || "0",
   ];
   const yearVals = [
-    amt(data.cumuls.yearGross),
-    amt(data.cumuls.yearEmployeeCharges),
-    amt(data.cumuls.yearEmployerCharges),
-    amt(data.cumuls.yearBenefitsInKind),
-    amt(data.cumuls.yearNetTaxable),
+    fcfa(data.cumuls.yearGross),
+    fcfa(data.cumuls.yearEmployeeCharges),
+    fcfa(data.cumuls.yearEmployerCharges),
+    fcfa(data.cumuls.yearBenefitsInKind),
+    fcfa(data.cumuls.yearNetTaxable),
     hoursFmt(data.cumuls.yearHours) || data.cumuls.yearHours,
     hoursFmt(data.cumuls.yearOvertimeHours) || data.cumuls.yearOvertimeHours || "0",
   ];
@@ -568,7 +582,7 @@ function PayslipPage({ data }: { data: PayslipPdfData }) {
           const head = firstCharge === -1 ? rows : rows.slice(0, firstCharge);
           const mid = firstCharge === -1 ? [] : rows.slice(firstCharge, lastCharge + 1);
           const tail = firstCharge === -1 ? [] : rows.slice(lastCharge + 1);
-          const headBrut = head.reduce((sum, r) => sum + (Number(r.gain) || 0), 0);
+          const fillerCount = Math.max(0, 28 - rows.length);
           const renderRow = (r: MergedRow) => (
             <View key={r.key} style={s.tr} wrap={false}>
               <Cell width={s.cCode} code>
@@ -603,28 +617,41 @@ function PayslipPage({ data }: { data: PayslipPdfData }) {
               {head.map(renderRow)}
               <View style={s.totalRow} wrap={false}>
                 <Text style={s.totalLabel}>Total Brut</Text>
-                <View style={{ width: "8%" }} />
-                <View style={{ width: "11%", paddingHorizontal: 2 }}>
-                  <Text style={s.totalBox}>{amt(headBrut || data.totals.gross)}</Text>
+                <View style={{ width: "14%", paddingHorizontal: 2 }}>
+                  <Text style={s.totalBox}>{fcfa(data.totals.gross)}</Text>
                 </View>
-                <View style={{ width: "9%" }} />
-                <View style={{ width: "10%" }} />
-                <View style={{ width: "15%" }} />
+                <View style={{ width: "13%" }} />
+                <View style={{ width: "7%" }} />
+                <View style={{ width: "19%" }} />
               </View>
               {mid.map(renderRow)}
               <View style={[s.totalRow, { borderTopWidth: 0.7 }]} wrap={false}>
                 <Text style={s.totalLabel}>Total Cotisations</Text>
-                <View style={{ width: "8%" }} />
-                <View style={{ width: "11%" }} />
-                <View style={{ width: "9%", paddingHorizontal: 2 }}>
-                  <Text style={s.totalBox}>{amt(employeeCharges)}</Text>
+                <View style={{ width: "14%" }} />
+                <View style={{ width: "13%", paddingHorizontal: 2 }}>
+                  <Text style={s.totalBox}>{fcfa(employeeCharges)}</Text>
                 </View>
-                <View style={{ width: "10%" }} />
-                <View style={{ width: "15%", paddingHorizontal: 2 }}>
-                  <Text style={s.totalBox}>{amt(employerCharges)}</Text>
+                <View style={{ width: "7%" }} />
+                <View style={{ width: "19%", paddingHorizontal: 2 }}>
+                  <Text style={s.totalBox}>{fcfa(employerCharges)}</Text>
                 </View>
               </View>
               {tail.map(renderRow)}
+              {Array.from({ length: fillerCount }, (_, i) => (
+                <View key={`fill-${i}`} style={s.tr} wrap={false}>
+                  <Cell width={s.cCode} code>
+                    {" "}
+                  </Cell>
+                  <Cell width={s.cDes}>{" "}</Cell>
+                  <Cell width={s.cNb}>{" "}</Cell>
+                  <Cell width={s.cBase}>{" "}</Cell>
+                  <Cell width={s.cTauxS}>{" "}</Cell>
+                  <Cell width={s.cGain}>{" "}</Cell>
+                  <Cell width={s.cRetS}>{" "}</Cell>
+                  <Cell width={s.cTauxP}>{" "}</Cell>
+                  <Cell width={s.cRetP}>{" "}</Cell>
+                </View>
+              ))}
             </>
           );
         })()}
@@ -661,7 +688,7 @@ function PayslipPage({ data }: { data: PayslipPdfData }) {
         </View>
         <View style={s.netBox}>
           <Text style={s.netLabel}>NET À PAYER</Text>
-          <Text style={s.netValue}>{amt(data.totals.netPay)}</Text>
+          <Text style={s.netValue}>{fcfa(data.totals.netPay)}</Text>
         </View>
       </View>
 
@@ -700,9 +727,20 @@ function PayslipPage({ data }: { data: PayslipPdfData }) {
           <Text style={{ fontSize: 7, fontFamily: "ArialNarrow", fontWeight: "bold", marginBottom: 4 }}>
             Dates de congés
           </Text>
-          <Text style={{ fontSize: 6.5, color: MUTED, marginBottom: 2 }}>Du                    Au</Text>
-          <Text style={{ fontSize: 6.5, color: MUTED, marginBottom: 2 }}>Du                    Au</Text>
-          <Text style={{ fontSize: 6.5, color: MUTED }}>Du                    Au</Text>
+          {[0, 1, 2].map((index) => {
+            const period = data.leave?.periods?.[index];
+            const label = period
+              ? `Du ${formatLeaveDay(period.start)}    Au ${formatLeaveDay(period.end)}`
+              : "Du                    Au";
+            return (
+              <Text
+                key={`leave-date-${index}`}
+                style={{ fontSize: 6.5, color: MUTED, marginBottom: index < 2 ? 2 : 0 }}
+              >
+                {label}
+              </Text>
+            );
+          })}
         </View>
         <View style={s.signBox}>
           <Text style={{ fontSize: 7, color: MUTED }}>Cachet et signature du Gérant</Text>
