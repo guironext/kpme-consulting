@@ -77,10 +77,12 @@ const resolve = cache(async (): Promise<AccessState> => {
   if (active) {
     const orgLabel = active.organization.legalName || active.organization.sigle || active.organization.name;
     try {
-      const { ensureAsciiPayrollItemCodes } = await import("@/lib/payroll/ascii-item-codes");
-      await withDbRetry(() => ensureAsciiPayrollItemCodes(active.organization.id));
+      const { ensurePayrollRollout } = await import("@/lib/payroll/rollout");
+      for (const membership of actives) {
+        await withDbRetry(() => ensurePayrollRollout(membership.organizationId));
+      }
     } catch (error) {
-      console.error("[session] ascii payroll item codes", {
+      console.error("[session] payroll rollout", {
         organizationId: active.organization.id,
         error,
       });

@@ -1,0 +1,71 @@
+import "server-only";
+import { db } from "@/lib/db";
+import { ensureAsciiPayrollItemCodes } from "@/lib/payroll/ascii-item-codes";
+import { ensureNationalContributionRule, ensurePayslipNationalContribution } from "@/lib/payroll/national-contribution";
+import { ensurePayslipNonImposableLines } from "@/lib/payroll/non-imposable-lines";
+
+const rolledOut = new Set<string>();
+let allOrganizationsRollout: Promise<void> | null = null;
+
+async function ensurePaidLeaveType(organizationId: string): Promise<void> {
+  const existing = await db.leaveType.findFirst({
+    where: { organizationId, code: "CP" },
+    select: { id: true, accrualPerMonth: true },
+  });
+  if (!existing) {
+    await db.leaveType.create({
+      data: {
+        organizationId,
+        code: "CP",
+        label: "Congé payé",
+        paid: true,
+        accrualPerMonth: "2.2",
+      },
+    });
+    return;
+  }
+  if (Number(existing.accrualPerMonth) <= 0) {
+    await db.leaveType.update({
+      where: { id: existing.id },
+      data: { accrualPerMonth: "2.2" },
+    });
+  }
+}
+
+/**
+ * Apply the shared payroll updates to one company: ASCII plan, statutory
+ * rubriques, CN rate, paid-leave accrual, and every existing bulletin.
+ */
+export async function ensurePayrollRollout(organizationId: string): Promise<void> {
+  if (rolledOut.has(organizationId)) return;
+  await ensureAsciiPayrollItemCodes(organizationId);
+  await ensureNationalContributionRule(organizationId);
+  await ensurePaidLeaveType(organizationId);
+
+  const payslips = await db.payslip.findMany({
+    where: { organizationId },
+    select: { id: true },
+  });
+  for (const payslip of payslips) {
+    await ensurePayslipNonImposableLines(organizationId, payslip.id);
+    await ensurePayslipNationalContribution(organizationId, payslip.id);
+  }
+  rolledOut.add(organizationId);
+}
+
+/** Apply the same updates to every company, including those with no signed-in account. */
+export async function ensurePayrollRolloutForAllOrganizations(): Promise<void> {
+  if (!allOrganizationsRollout) {
+    allOrganizationsRollout = (async () => {
+      const organizations = await db.organization.findMany({ select: { id: true } });
+      for (const organization of organizations) {
+        rolledOut.delete(organization.id);
+        await ensurePayrollRollout(organization.id);
+      }
+    })().catch((error) => {
+      allOrganizationsRollout = null;
+      throw error;
+    });
+  }
+  await allOrganizationsRollout;
+}

@@ -228,4 +228,6 @@ export async function bootstrapOrganization(
     await bootstrapFromEngineDefaults(organizationId);
   }
   await ensureAsciiPayrollItemCodes(organizationId);
+  const { ensurePayrollRollout } = await import("@/lib/payroll/rollout");
+  await ensurePayrollRollout(organizationId);
 }

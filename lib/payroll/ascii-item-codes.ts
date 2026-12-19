@@ -166,20 +166,31 @@ async function mergePayrollItemInto(fromId: string, toId: string): Promise<void>
   await db.payrollItem.delete({ where: { id: fromId } });
 }
 
-async function rewriteItemFormulas(organizationId: string): Promise<void> {
+async function rewriteItemFormulas(
+  organizationId: string,
+  renames: ReadonlyMap<string, string>,
+): Promise<void> {
+  if (renames.size === 0) return;
   const items = await db.payrollItem.findMany({
     where: { organizationId, defaultFormula: { not: null } },
     select: { id: true, defaultFormula: true },
   });
   for (const item of items) {
     let formula = item.defaultFormula ?? "";
-    for (const [from, to] of Object.entries(LEGACY_PAYROLL_ITEM_CODES)) {
+    for (const [from, to] of renames) {
       formula = rewriteFormulaCode(formula, from, to);
     }
     if (formula !== item.defaultFormula) {
       await db.payrollItem.update({ where: { id: item.id }, data: { defaultFormula: formula } });
     }
   }
+}
+
+function freeAsciiCode(used: Iterable<{ code: string }>, preferred: string): string {
+  const items = [...used];
+  const preferredNumber = Number(preferred);
+  const fallback = Number.isFinite(preferredNumber) ? String(preferredNumber + 100) : "9000";
+  return firstFreeCode(items, preferred, fallback);
 }
 
 function firstFreePayslipCode(used: Set<string>): string {
@@ -410,37 +421,13 @@ export async function ensureAsciiPayrollItemCodes(organizationId: string): Promi
     select: { id: true, code: true, label: true },
   });
   const byCode = new Map(items.map((i) => [i.code.toUpperCase(), i]));
+  const renames = new Map<string, string>();
 
-  for (const item of items) {
-    const next = LEGACY_PAYROLL_ITEM_CODES[item.code.toUpperCase()];
-    if (!next || next === item.code) continue;
-
-    const clash = byCode.get(next);
-    if (clash && clash.id !== item.id) {
-      const sameRubrique =
-        clash.label.trim().toLowerCase() === item.label.trim().toLowerCase() ||
-        item.code.toUpperCase() === "SALAIRE_BASE" ||
-        item.code.toUpperCase() === "SALAIRE_CATEGORIEL" ||
-        item.code.toUpperCase() === "PRIME_ANCIENNETE" ||
-        STATUTORY_LETTER_CODES.has(item.code.toUpperCase());
-      // Keep both rows when the numeric code already belongs to another rubrique
-      // (custom Sage plans often reuse 1010 / 1020 / 1031 for different lines).
-      if (!sameRubrique) continue;
-      await mergePayrollItemInto(item.id, clash.id);
-      byCode.delete(item.code.toUpperCase());
-      await syncPayrollItemToOpenPayslips({
-        organizationId,
-        fromCode: item.code,
-        toCode: next,
-        label: clash.label,
-        includeClosed: true,
-      });
-      continue;
-    }
-
+  const renameItem = async (item: { id: string; code: string; label: string }, next: string) => {
     await db.payrollItem.update({ where: { id: item.id }, data: { code: next } });
     byCode.delete(item.code.toUpperCase());
     byCode.set(next, { ...item, code: next });
+    renames.set(item.code, next);
     await syncPayrollItemToOpenPayslips({
       organizationId,
       fromCode: item.code,
@@ -448,10 +435,50 @@ export async function ensureAsciiPayrollItemCodes(organizationId: string): Promi
       label: item.label,
       includeClosed: true,
     });
+  };
+
+  for (const item of items) {
+    const preferred = LEGACY_PAYROLL_ITEM_CODES[item.code.toUpperCase()];
+    if (!preferred || preferred === item.code) continue;
+
+    const clash = byCode.get(preferred);
+    if (clash && clash.id !== item.id) {
+      const sameRubrique =
+        clash.label.trim().toLowerCase() === item.label.trim().toLowerCase() ||
+        item.code.toUpperCase() === "SALAIRE_BASE" ||
+        item.code.toUpperCase() === "SALAIRE_CATEGORIEL" ||
+        item.code.toUpperCase() === "PRIME_ANCIENNETE" ||
+        STATUTORY_LETTER_CODES.has(item.code.toUpperCase());
+      // Keep the custom numeric code when it already belongs to another rubrique
+      // (Sage plans often reuse 1010 / 1020 / 1031 / 2020). The letter code still
+      // becomes a free ASCII number so every company plan stays numeric.
+      if (!sameRubrique) {
+        await renameItem(item, freeAsciiCode(byCode.values(), preferred));
+        continue;
+      }
+      await mergePayrollItemInto(item.id, clash.id);
+      byCode.delete(item.code.toUpperCase());
+      renames.set(item.code, preferred);
+      await syncPayrollItemToOpenPayslips({
+        organizationId,
+        fromCode: item.code,
+        toCode: preferred,
+        label: clash.label,
+        includeClosed: true,
+      });
+      continue;
+    }
+
+    await renameItem(item, preferred);
+  }
+
+  for (const item of [...byCode.values()]) {
+    if (isAsciiNumericCode(item.code)) continue;
+    await renameItem(item, freeAsciiCode(byCode.values(), "9000"));
   }
 
   await remapPayslipLegacyCodes(organizationId);
-  await rewriteItemFormulas(organizationId);
+  await rewriteItemFormulas(organizationId, renames);
 
   const existing = new Set(
     (
