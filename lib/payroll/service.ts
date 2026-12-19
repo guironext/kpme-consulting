@@ -395,6 +395,10 @@ export async function calculatePeriod(
   for (const slip of periodSlips) await ensurePayslipExceptionalLines(orgId, slip.id);
   const { ensurePeriodNationalContribution } = await import("@/lib/payroll/national-contribution");
   await ensurePeriodNationalContribution(orgId, periodId);
+  const { alignItsAbatementAcrossOrganizations, ensurePayslipItsAbatement } = await import("@/lib/payroll/its-abatement");
+  await alignItsAbatementAcrossOrganizations();
+  const calculatedSlips = await db.payslip.findMany({ where: { organizationId: orgId, periodId }, select: { id: true } });
+  for (const slip of calculatedSlips) await ensurePayslipItsAbatement(orgId, slip.id);
   const { recomputePayslipTotals } = await import("@/lib/payroll/payslip-totals");
   const periodPayslips = await db.payslip.findMany({ where: { organizationId: orgId, periodId }, select: { id: true } });
   for (const payslip of periodPayslips) await recomputePayslipTotals(orgId, payslip.id);
@@ -747,6 +751,8 @@ export async function calculateEmployeePayslip(
   await ensurePayslipExceptionalLines(orgId, payslipId);
   const { ensurePayslipNationalContribution } = await import("@/lib/payroll/national-contribution");
   await ensurePayslipNationalContribution(orgId, payslipId);
+  const { ensurePayslipItsAbatement } = await import("@/lib/payroll/its-abatement");
+  await ensurePayslipItsAbatement(orgId, payslipId);
   const { recomputePayslipTotals } = await import("@/lib/payroll/payslip-totals");
   await recomputePayslipTotals(orgId, payslipId);
 

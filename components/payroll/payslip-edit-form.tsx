@@ -20,6 +20,7 @@ import {
   isExceptionalPayrollItem,
   isNonImposablePayslipLine,
   isNonSoumisePayrollItem,
+  nonImposableLineVisible,
   LINE_SECTIONS,
   type PayrollPlanItemRef,
 } from "@/lib/labels";
@@ -152,6 +153,18 @@ function lineStaysNonImposable(
   if (!addedIds.has(line.id)) return false;
   const planItem = planItems.find((item) => item.code === line.code.trim());
   return !(planItem && !isNonSoumisePayrollItem(planItem));
+}
+
+/** Zero non-imposable lines stay editable only while the gestionnaire is filling them in. */
+function nonImposableLineShown(
+  line: EditablePayslipLine,
+  planItems: ReadonlyArray<PayrollPlanItemRef>,
+  addedIds: ReadonlySet<string>,
+  amountFocusId: string | null,
+): boolean {
+  if (!lineStaysNonImposable(line, planItems, addedIds)) return false;
+  if (addedIds.has(line.id) || amountFocusId === line.id) return true;
+  return nonImposableLineVisible(line.amount);
 }
 
 /** Full line editor: add, edit, delete, and apply calculation formulas into Montant. */
@@ -312,6 +325,17 @@ export function PayslipEditForm({
   }
 
   function addNonImposableLine() {
+    const hidden = lines.find(
+      (line) =>
+        lineStaysNonImposable(line, planItems, nonImposableIds) &&
+        !nonImposableLineVisible(line.amount) &&
+        !nonImposableIds.has(line.id),
+    );
+    if (hidden) {
+      setNonImposableIds((prev) => new Set(prev).add(hidden.id));
+      setAmountFocusId(hidden.id);
+      return;
+    }
     const id = newLineId();
     setLines((prev) => {
       const used = new Set(prev.map((line) => line.code.trim()));
@@ -337,6 +361,7 @@ export function PayslipEditForm({
       ];
     });
     setNonImposableIds((prev) => new Set(prev).add(id));
+    setAmountFocusId(id);
   }
 
   function removeLine(id: string) {
@@ -533,7 +558,7 @@ function PayslipEditFormFields({
             })}
             {(() => {
               const nonImposableLines = lines.filter((l) =>
-                lineStaysNonImposable(l, planItems, nonImposableIds),
+                nonImposableLineShown(l, planItems, nonImposableIds, amountFocusId),
               );
               return (
                 <SectionBlock title="Non imposable" onAdd={addNonImposableLine}>

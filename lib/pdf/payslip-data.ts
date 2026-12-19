@@ -7,6 +7,7 @@ import { exceptionalLineVisibleOnPayslip, isCongesReplacedPayslipLine, isExcepti
 import { ensurePayslipExceptionalLines } from "@/lib/payroll/exceptional-lines";
 import { loadLeaveCounterBook } from "@/lib/payroll/leave-counters";
 import { ensurePayslipNationalContribution } from "@/lib/payroll/national-contribution";
+import { ensurePayslipItsAbatement } from "@/lib/payroll/its-abatement";
 import { ensurePayslipNonImposableLines } from "@/lib/payroll/non-imposable-lines";
 import { recomputePayslipTotals } from "@/lib/payroll/payslip-totals";
 import { periodBounds } from "@/lib/payroll/service";
@@ -47,6 +48,7 @@ export async function loadPayslipsForPdf(where: Prisma.PayslipWhereInput, organi
     if (await ensurePayslipNonImposableLines(organizationId, payslip.id)) seeded = true;
     if (await ensurePayslipExceptionalLines(organizationId, payslip.id)) seeded = true;
     if (await ensurePayslipNationalContribution(organizationId, payslip.id)) seeded = true;
+    if (await ensurePayslipItsAbatement(organizationId, payslip.id)) seeded = true;
   }
   let payslipsWithLines = seeded
     ? await db.payslip.findMany({

@@ -75,8 +75,8 @@ export function missingNonImposableLines(
 /**
  * Put the company's non-imposable rubriques on a bulletin the first time it is shown.
  * Amounts start at 0 when the calculation did not already produce the line, so totals stay unchanged.
- * Zero lines stay on the bulletin so the Non imposable rubrique remains visible.
- * After that, a gestionnaire can edit, keep, or delete the lines.
+ * Zero lines stay stored so a gestionnaire can raise the amount later.
+ * The bulletin prints a non-imposable line only when its amount is greater than 0.
  */
 export async function ensurePayslipNonImposableLines(
   organizationId: string,

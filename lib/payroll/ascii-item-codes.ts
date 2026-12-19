@@ -407,6 +407,47 @@ async function ensureStatutoryPayrollItems(organizationId: string): Promise<void
   }
 
   await ensureNonSoumisePayrollItems(organizationId);
+  await ensureSystemPayslipPayrollItems(organizationId);
+}
+
+/** CMU, ITS, RCF and in-kind deduction rubriques belong on every company plan. */
+async function ensureSystemPayslipPayrollItems(organizationId: string): Promise<void> {
+  const items = await db.payrollItem.findMany({
+    where: { organizationId },
+    select: { code: true, label: true },
+  });
+  const labels = items.map((item) => item.label.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase());
+  const missing = SYSTEM_PAYSLIP_PAYROLL_ITEMS.filter((def) => {
+    if (items.some((item) => item.code === def.code)) return false;
+    const key = def.label.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+    return !labels.some((label) => label === key || label.includes(key));
+  }).map((def) => ({
+    ...def,
+    code: firstFreeCode(items, def.code, String(Number(def.code) + 100)),
+  }));
+  const reserved = [...items];
+  const rows = missing.map((def) => {
+    const code = reserved.some((item) => item.code === def.code)
+      ? firstFreeCode(reserved, def.code, String(Number(def.code) + 100))
+      : def.code;
+    reserved.push({ code, label: def.label });
+    return { ...def, code };
+  });
+  if (rows.length === 0) return;
+  await db.payrollItem.createMany({
+    skipDuplicates: true,
+    data: rows.map((item) => ({
+      organizationId,
+      code: item.code,
+      label: item.label,
+      description: item.description,
+      kind: item.kind,
+      calc: item.calc,
+      taxable: item.taxable,
+      cnpsSubject: item.cnpsSubject,
+      sortOrder: item.sortOrder ?? 50,
+    })),
+  });
 }
 
 export async function ensureAsciiPayrollItemCodes(organizationId: string): Promise<void> {

@@ -18,6 +18,7 @@ import {
   isCongesReplacedPayslipLine,
   isExceptionalPayrollItem,
   isNonImposablePayslipLine,
+  nonImposableLineVisible,
   LINE_SECTIONS,
   PAYSLIP_TYPES,
   PERIOD_STATUS,
@@ -27,6 +28,7 @@ import { ensurePayslipFormulas, loadDefaultFormulas } from "@/lib/payroll/formul
 import { formatLeaveDay } from "@/lib/payroll/leave-accrual";
 import { loadLeaveCounterBook } from "@/lib/payroll/leave-counters";
 import { ensurePayslipNationalContribution } from "@/lib/payroll/national-contribution";
+import { ensurePayslipItsAbatement } from "@/lib/payroll/its-abatement";
 import {
   ensurePayslipNonImposableLines,
   NON_IMPOSABLE_READY,
@@ -61,7 +63,8 @@ export default async function PayslipPage({
   const seededNonImposable = await ensurePayslipNonImposableLines(session.organizationId, payslip.id);
   const seededExceptional = await ensurePayslipExceptionalLines(session.organizationId, payslip.id);
   const seededCn = await ensurePayslipNationalContribution(session.organizationId, payslip.id);
-  if (seededNonImposable || seededExceptional || seededCn) {
+  const seededIts = await ensurePayslipItsAbatement(session.organizationId, payslip.id);
+  if (seededNonImposable || seededExceptional || seededCn || seededIts) {
     const seeded = await db.payslip.findFirst({
       where: { id: payslipId, periodId, organizationId: session.organizationId },
       include: { lines: { orderBy: { sortOrder: "asc" } }, period: true },
@@ -161,6 +164,9 @@ export default async function PayslipPage({
   }));
   const isNonImposableLine = (line: { code: string; label: string; section: string }) =>
     isNonImposablePayslipLine(line, planItems);
+  const visibleNonImposableLines = payslip.lines.filter(
+    (line) => isNonImposableLine(line) && nonImposableLineVisible(line.amount.toString()),
+  );
   const isExceptionalLine = (line: { label: string }) => isExceptionalPayrollItem(line);
   const visibleLines = payslip.lines.filter(
     (line) =>
@@ -359,15 +365,9 @@ export default async function PayslipPage({
                     </Fragment>
                   );
                 })}
-                <SectionRows title="Non imposable">
-                  {payslip.lines.filter(isNonImposableLine).length === 0 ? (
-                    <Tr>
-                      <Td colSpan={7} className="text-sm text-muted-foreground">
-                        Aucune ligne non imposable.
-                      </Td>
-                    </Tr>
-                  ) : (
-                    payslip.lines.filter(isNonImposableLine).map((l) => (
+                {visibleNonImposableLines.length > 0 ? (
+                  <SectionRows title="Non imposable">
+                    {visibleNonImposableLines.map((l) => (
                       <Tr key={l.id}>
                         <Td className="font-mono text-xs">{l.code}</Td>
                         <Td>{l.label}</Td>
@@ -379,9 +379,9 @@ export default async function PayslipPage({
                         <Td className="num font-medium">{formatFcfa(l.amount)}</Td>
                         <Td className="text-xs text-muted-foreground">{l.note ?? ""}</Td>
                       </Tr>
-                    ))
-                  )}
-                </SectionRows>
+                    ))}
+                  </SectionRows>
+                ) : null}
               </tbody>
               <tfoot>
                 <tr className="bg-muted/60 font-semibold">

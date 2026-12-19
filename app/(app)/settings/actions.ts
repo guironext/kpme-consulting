@@ -751,6 +751,28 @@ export async function addRuleVersion(_prev: ActionState, formData: FormData): Pr
     // RATE values are typed in % by the user and stored as fractions.
     const stored = current.unit === "RATE" ? String(Number(input.value) / 100) : input.value;
     if (current.unit === "RATE" && (Number(stored) < 0 || Number(stored) > 1)) throw new UserError("Un taux doit être compris entre 0 et 100 %.");
+    const effectiveFrom = fromIsoDate(input.effectiveFrom);
+    if (current.code === "ITS_ABATEMENT_RATE") {
+      const { saveItsAbatementForAllOrganizations, alignItsAbatementAcrossOrganizations } = await import(
+        "@/lib/payroll/its-abatement"
+      );
+      await saveItsAbatementForAllOrganizations({
+        value: stored,
+        effectiveFrom,
+        source: input.source ?? null,
+        createdBy: session.userId,
+      });
+      await alignItsAbatementAcrossOrganizations();
+      await audit(session, {
+        action: "rule.version",
+        entity: "LegalRule",
+        entityId: current.code,
+        summary: `${current.label} : ${stored} à compter du ${input.effectiveFrom}, appliqué à toutes les sociétés.`,
+        before: { value: current.value, effectiveFrom: current.effectiveFrom },
+        after: { value: stored, effectiveFrom: input.effectiveFrom, source: input.source },
+      });
+      return { message: "Abattement ITS enregistré et appliqué aux bulletins de toutes les sociétés." };
+    }
     try {
       await db.$transaction(async (tx) => {
         await tx.legalRule.create({
@@ -761,7 +783,7 @@ export async function addRuleVersion(_prev: ActionState, formData: FormData): Pr
             unit: current.unit,
             group: current.group,
             value: stored,
-            effectiveFrom: fromIsoDate(input.effectiveFrom),
+            effectiveFrom,
             source: input.source ?? null,
             createdBy: session.userId,
           },
@@ -780,7 +802,10 @@ export async function addRuleVersion(_prev: ActionState, formData: FormData): Pr
     }
     return { message: "Nouvelle version enregistrée." };
   });
-  if (result?.ok) revalidateSettings("legal");
+  if (result?.ok) {
+    revalidateSettings("legal");
+    revalidatePayrollViews();
+  }
   return result;
 }
 

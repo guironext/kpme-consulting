@@ -6,6 +6,7 @@ import { ensureExceptionalPayrollItems } from "@/lib/payroll/exceptional-items";
 import { ensurePayslipExceptionalLines } from "@/lib/payroll/exceptional-lines";
 import { ensurePayslipNonImposableLines } from "@/lib/payroll/non-imposable-lines";
 import { recomputeOrganizationPayslipTotals } from "@/lib/payroll/payslip-totals";
+import { alignItsAbatementAcrossOrganizations, ensurePayslipItsAbatement } from "@/lib/payroll/its-abatement";
 
 const rolledOut = new Set<string>();
 const totalsAligned = new Set<string>();
@@ -39,7 +40,7 @@ async function ensurePaidLeaveType(organizationId: string): Promise<void> {
 /**
  * Apply the shared payroll updates to one company: ASCII plan, statutory
  * rubriques, CN rate, paid-leave accrual, and every existing bulletin,
- * including non-imposable lines even when the amount is 0.
+ * including non-imposable lines, which print only when the amount is greater than 0.
  */
 export async function ensurePayrollRollout(organizationId: string): Promise<void> {
   if (!rolledOut.has(organizationId)) {
@@ -56,6 +57,7 @@ export async function ensurePayrollRollout(organizationId: string): Promise<void
       await ensurePayslipNonImposableLines(organizationId, payslip.id);
       await ensurePayslipExceptionalLines(organizationId, payslip.id);
       await ensurePayslipNationalContribution(organizationId, payslip.id);
+      await ensurePayslipItsAbatement(organizationId, payslip.id);
     }
     rolledOut.add(organizationId);
   }
@@ -70,6 +72,7 @@ export async function ensurePayrollRollout(organizationId: string): Promise<void
 export async function ensurePayrollRolloutForAllOrganizations(): Promise<void> {
   if (!allOrganizationsRollout) {
     allOrganizationsRollout = (async () => {
+      await alignItsAbatementAcrossOrganizations();
       const organizations = await db.organization.findMany({ select: { id: true } });
       for (const organization of organizations) {
         await ensurePayrollRollout(organization.id);

@@ -28,7 +28,7 @@ export interface PayslipPdfData {
     rate: string | null;
     amount: string;
     note: string | null;
-    /** Hors brut imposable : shown under the Non imposable rubrique, even at 0. */
+    /** Hors brut imposable : shown under the Non imposable rubrique when the amount is greater than 0. */
     nonImposable?: boolean;
     /** Shown under Exceptionnelle on a bulletin de congés. */
     exceptional?: boolean;
@@ -456,13 +456,14 @@ function exceptionalRows(lines: PayslipPdfData["lines"]): MergedRow[] {
   return rows;
 }
 
-/** Non-imposable lines stay on the bulletin even when the amount is 0. */
+/** Non-imposable lines appear only when the amount is greater than 0. */
 function nonImposableRows(lines: PayslipPdfData["lines"]): MergedRow[] {
   const rows: MergedRow[] = [];
   for (const l of lines) {
     if (!l.nonImposable) continue;
-    const amount = Number(l.amount);
-    const safeAmount = Number.isFinite(amount) ? amount : 0;
+    const rawAmount = Number(l.amount);
+    if (!Number.isFinite(rawAmount) || rawAmount <= 0) continue;
+    const safeAmount = rawAmount;
     const isGain = l.section === "EARNING" || safeAmount < 0;
     rows.push({
       key: `ni:${l.code}:${l.label}:${rows.length}`,
@@ -668,9 +669,10 @@ function PayslipPage({ data }: { data: PayslipPdfData }) {
           const head = firstCharge === -1 ? rows : rows.slice(0, firstCharge);
           const mid = firstCharge === -1 ? [] : rows.slice(firstCharge, lastCharge + 1);
           const tail = firstCharge === -1 ? [] : rows.slice(lastCharge + 1);
-          // Heading + non-imposable lines stay on the A4 grid, including amounts at 0.
+          // Non-imposable heading and lines use the A4 grid only when a line is greater than 0.
           const exceptionalSlots = exceptional.length > 0 ? exceptional.length + 1 : 0;
-          const fillerCount = Math.max(0, 28 - rows.length - nonImposable.length - 1 - exceptionalSlots);
+          const nonImposableSlots = nonImposable.length > 0 ? nonImposable.length + 1 : 0;
+          const fillerCount = Math.max(0, 28 - rows.length - nonImposableSlots - exceptionalSlots);
           const renderRow = (r: MergedRow) => (
             <View key={r.key} style={s.tr} wrap={false}>
               <Cell width={s.cCode} code>
@@ -733,10 +735,14 @@ function PayslipPage({ data }: { data: PayslipPdfData }) {
                 </View>
               </View>
               {tail.map(renderRow)}
-              <View style={s.sectionRow} wrap={false}>
-                <Text style={s.sectionTitle}>Non imposable</Text>
-              </View>
-              {nonImposable.map(renderRow)}
+              {nonImposable.length > 0 ? (
+                <>
+                  <View style={s.sectionRow} wrap={false}>
+                    <Text style={s.sectionTitle}>Non imposable</Text>
+                  </View>
+                  {nonImposable.map(renderRow)}
+                </>
+              ) : null}
               {Array.from({ length: fillerCount }, (_, i) => (
                 <View key={`fill-${i}`} style={s.tr} wrap={false}>
                   <Cell width={s.cCode} code>
