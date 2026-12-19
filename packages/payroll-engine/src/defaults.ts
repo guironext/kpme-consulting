@@ -145,6 +145,14 @@ export const SYSTEM_PAYSLIP_PAYROLL_ITEMS: Array<
   { code: "2070", label: "Avantages en nature (déduction)", kind: "DEDUCTION", calc: "AMOUNT", taxable: false, cnpsSubject: false, sortOrder: 79, description: "Contrepartie des avantages en nature, déduite du net à payer." },
 ];
 
+/** Exceptional lines shown on every company plan de paie and on bulletins de congés. */
+export const EXCEPTIONAL_PAYROLL_ITEMS: Array<
+  PayrollItemDef & { description?: string }
+> = [
+  { code: "1005", label: "Allocation de congé", kind: "GAIN", calc: "AMOUNT", taxable: true, cnpsSubject: true, sortOrder: 39, description: "Rubrique exceptionnelle : allocation de congé, affichée sur le bulletin de congés." },
+  { code: "1006", label: "Gratification", kind: "GAIN", calc: "AMOUNT", taxable: true, cnpsSubject: true, sortOrder: 40, description: "Rubrique exceptionnelle : gratification, affichée sur le bulletin de congés." },
+];
+
 /** Non-imposable lines shown on every company plan de paie. */
 export const NON_SOUMISE_PAYROLL_ITEMS: Array<
   PayrollItemDef & { description?: string; recurring?: boolean }

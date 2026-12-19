@@ -8,7 +8,7 @@ import { PrismaClient } from "@/generated/prisma/client";
  * PrismaClient singleton would otherwise keep serving from an old data model.
  * Also bump after connection-pool behaviour changes so `next dev` drops the old Pool.
  */
-const PRISMA_SCHEMA_VERSION = 10;
+const PRISMA_SCHEMA_VERSION = 11;
 
 const globalForPrisma = globalThis as unknown as {
   prisma?: PrismaClient;
@@ -39,12 +39,13 @@ function createPool(): Pool {
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) throw new Error("DATABASE_URL n'est pas défini.");
 
-  // Neon pooler drops idle clients; keep the Pool small and recycle quickly.
+  // Neon pooler drops idle clients; recycle quickly. The layout, the page and
+  // the background payroll rollout run together, so a handful of slots is too few.
   const pool = new Pool({
     connectionString: normalizeSslMode(connectionString),
-    max: 5,
+    max: 10,
     idleTimeoutMillis: 10_000,
-    connectionTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 20_000,
     keepAlive: true,
     allowExitOnIdle: true,
   });
@@ -99,29 +100,54 @@ function getClient(): PrismaClient {
   return client;
 }
 
+function dbErrorMessage(error: unknown): string {
+  if (!error || typeof error !== "object") return "";
+  const e = error as { message?: string; cause?: unknown };
+  const cause =
+    e.cause && typeof e.cause === "object" && "message" in e.cause
+      ? String((e.cause as { message?: string }).message ?? "")
+      : "";
+  return `${e.message ?? ""} ${cause}`;
+}
+
+/** The local pool is full: every client stayed checked out until the wait expired. */
+function isPoolCheckoutTimeout(error: unknown): boolean {
+  return /timeout exceeded when trying to connect/i.test(dbErrorMessage(error));
+}
+
 /** Neon idle disconnects and scale-to-zero often surface as these errors. */
 export function isDbConnectionError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const e = error as { code?: string; message?: string; cause?: unknown };
   if (e.code === "P1017" || e.code === "P1001" || e.code === "P2024") return true;
-  const msg = `${e.message ?? ""} ${e.cause && typeof e.cause === "object" && "message" in e.cause ? String((e.cause as { message?: string }).message ?? "") : ""}`;
-  return /ConnectionClosed|Server has closed the connection|Connection terminated|connection timeout|ECONNRESET|ETIMEDOUT|Can't reach database/i.test(
-    msg,
+  return /ConnectionClosed|Server has closed the connection|Connection terminated|connection timeout|timeout exceeded when trying to connect|ECONNRESET|ETIMEDOUT|Can't reach database/i.test(
+    dbErrorMessage(error),
   );
 }
 
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /**
- * Retry a callback after recycling the pool. Do not wrap Prisma model methods:
+ * Retry a callback after a dropped connection. A full pool is retried without
+ * closing clients that are still running. Do not wrap Prisma model methods:
  * `$transaction([...])` needs lazy PrismaPromise values from the real delegates.
  */
 export async function withDbRetry<T>(fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn();
-  } catch (error) {
-    if (!isDbConnectionError(error)) throw error;
-    resetClient();
-    return await fn();
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      return await fn();
+    } catch (error) {
+      lastError = error;
+      if (!isDbConnectionError(error) || attempt === 2) throw error;
+      // Ending the pool while it is merely busy drops queries that still hold a client.
+      if (!isPoolCheckoutTimeout(error)) resetClient();
+      await wait(300 * (attempt + 1));
+    }
   }
+  throw lastError;
 }
 
 /**

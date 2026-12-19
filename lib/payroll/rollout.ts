@@ -2,6 +2,8 @@ import "server-only";
 import { db } from "@/lib/db";
 import { ensureAsciiPayrollItemCodes } from "@/lib/payroll/ascii-item-codes";
 import { ensureNationalContributionRule, ensurePayslipNationalContribution } from "@/lib/payroll/national-contribution";
+import { ensureExceptionalPayrollItems } from "@/lib/payroll/exceptional-items";
+import { ensurePayslipExceptionalLines } from "@/lib/payroll/exceptional-lines";
 import { ensurePayslipNonImposableLines } from "@/lib/payroll/non-imposable-lines";
 import { recomputeOrganizationPayslipTotals } from "@/lib/payroll/payslip-totals";
 
@@ -42,6 +44,7 @@ async function ensurePaidLeaveType(organizationId: string): Promise<void> {
 export async function ensurePayrollRollout(organizationId: string): Promise<void> {
   if (!rolledOut.has(organizationId)) {
     await ensureAsciiPayrollItemCodes(organizationId);
+    await ensureExceptionalPayrollItems(organizationId);
     await ensureNationalContributionRule(organizationId);
     await ensurePaidLeaveType(organizationId);
 
@@ -51,6 +54,7 @@ export async function ensurePayrollRollout(organizationId: string): Promise<void
     });
     for (const payslip of payslips) {
       await ensurePayslipNonImposableLines(organizationId, payslip.id);
+      await ensurePayslipExceptionalLines(organizationId, payslip.id);
       await ensurePayslipNationalContribution(organizationId, payslip.id);
     }
     rolledOut.add(organizationId);

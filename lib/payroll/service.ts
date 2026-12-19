@@ -14,6 +14,7 @@ import { audit } from "@/lib/audit";
 import { UserError } from "@/lib/errors";
 import { db, INTERACTIVE_TX } from "@/lib/db";
 import { periodLabel, toIsoDate } from "@/lib/format";
+import { exceptionalLineVisibleOnPayslip } from "@/lib/labels";
 import { checkPayslip, type ControlAlert } from "./controls";
 import {
   applyFormulasToLines,
@@ -218,7 +219,10 @@ export async function calculatePeriod(
         rate: v.rate?.toString() ?? null,
       });
     }
-    const elements = [...byItem.values()];
+    const elements = [...byItem.values()].filter((element) => {
+      const item = items.find((row) => row.code === element.itemCode);
+      return !item || exceptionalLineVisibleOnPayslip(item, "NORMAL");
+    });
 
     const contractEnd = [contract.endDate, employee.exitDate]
       .filter((d): d is Date => Boolean(d))
@@ -386,6 +390,9 @@ export async function calculatePeriod(
   );
 
   await ensurePeriodNonImposableLines(orgId, periodId);
+  const periodSlips = await db.payslip.findMany({ where: { organizationId: orgId, periodId }, select: { id: true } });
+  const { ensurePayslipExceptionalLines } = await import("@/lib/payroll/exceptional-lines");
+  for (const slip of periodSlips) await ensurePayslipExceptionalLines(orgId, slip.id);
   const { ensurePeriodNationalContribution } = await import("@/lib/payroll/national-contribution");
   await ensurePeriodNationalContribution(orgId, periodId);
   const { recomputePayslipTotals } = await import("@/lib/payroll/payslip-totals");
@@ -536,7 +543,10 @@ export async function calculateEmployeePayslip(
       rate: v.rate?.toString() ?? null,
     });
   }
-  const elements = [...byItem.values()];
+  const elements = [...byItem.values()].filter((element) => {
+    const item = items.find((row) => row.code === element.itemCode);
+    return !item || exceptionalLineVisibleOnPayslip(item, payslipType);
+  });
 
   const contractEnd = [contract.endDate, employee.exitDate]
     .filter((d): d is Date => Boolean(d))
@@ -733,6 +743,8 @@ export async function calculateEmployeePayslip(
   }, INTERACTIVE_TX);
 
   await ensurePayslipNonImposableLines(orgId, payslipId);
+  const { ensurePayslipExceptionalLines } = await import("@/lib/payroll/exceptional-lines");
+  await ensurePayslipExceptionalLines(orgId, payslipId);
   const { ensurePayslipNationalContribution } = await import("@/lib/payroll/national-contribution");
   await ensurePayslipNationalContribution(orgId, payslipId);
   const { recomputePayslipTotals } = await import("@/lib/payroll/payslip-totals");

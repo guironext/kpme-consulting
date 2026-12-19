@@ -75,6 +75,54 @@ export function itemTypeUi(item: {
   return "GAIN";
 }
 
+/** Allocation de congé, gratification and the other lines of the Exceptionnelle rubrique. */
+export function isExceptionalPayrollItem(item: { label: string }): boolean {
+  const label = payrollItemLabelKey(item.label);
+  if (!label) return false;
+  if (label.includes("gratification")) return true;
+  return label.includes("allocation") && label.includes("conge");
+}
+
+export function isGratificationPayrollItem(item: { label: string }): boolean {
+  return payrollItemLabelKey(item.label).includes("gratification");
+}
+
+/** Salaire de base / salaire catégoriel : absent du bulletin de congés. */
+export function isBaseSalaryPayslipLine(line: { label: string }): boolean {
+  const key = payrollItemLabelKey(line.label);
+  return key === "salaire de base" || key === "salaire categoriel";
+}
+
+/** Prime d'ancienneté : absente du bulletin de congés. */
+export function isSeniorityPayslipLine(line: { label: string }): boolean {
+  const key = payrollItemLabelKey(line.label);
+  return key === "anciennete" || key === "prime d anciennete" || key.startsWith("prime d anciennete ");
+}
+
+export function isLeaveAllowancePayslipLine(line: { label: string }): boolean {
+  const key = payrollItemLabelKey(line.label);
+  return key.includes("allocation") && key.includes("conge");
+}
+
+/** Lignes du bulletin normal qui ne figurent pas sur le bulletin de congés. */
+export function isCongesReplacedPayslipLine(line: { label: string }): boolean {
+  return isBaseSalaryPayslipLine(line) || isSeniorityPayslipLine(line);
+}
+
+/**
+ * Exceptional lines appear on a bulletin de congés.
+ * A bulletin de gratification keeps its gratification line so that bulletin stays complete.
+ */
+export function exceptionalLineVisibleOnPayslip(
+  line: { label: string },
+  payslipType: string,
+): boolean {
+  if (!isExceptionalPayrollItem(line)) return true;
+  if (payslipType === "CONGES") return true;
+  if (payslipType === "GRATIFICATION" && isGratificationPayrollItem(line)) return true;
+  return false;
+}
+
 export function payrollItemLabelKey(label: string): string {
   return label
     .normalize("NFD")
@@ -174,6 +222,7 @@ export function itemTypeLabel(item: {
   }
   const ui = itemTypeUi(item);
   if (ui === "NON_SOUMIS") return "Non imposable";
+  if (item.label && isExceptionalPayrollItem({ label: item.label })) return "Exceptionnelle";
   return ITEM_KIND[ui];
 }
 

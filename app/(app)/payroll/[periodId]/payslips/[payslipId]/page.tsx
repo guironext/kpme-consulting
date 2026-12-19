@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { FileDown } from "lucide-react";
@@ -13,6 +14,9 @@ import { requirePagePermission } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { formatFcfa, formatNumber, periodLabel, toIsoDate } from "@/lib/format";
 import {
+  exceptionalLineVisibleOnPayslip,
+  isCongesReplacedPayslipLine,
+  isExceptionalPayrollItem,
   isNonImposablePayslipLine,
   LINE_SECTIONS,
   PAYSLIP_TYPES,
@@ -27,6 +31,7 @@ import {
   ensurePayslipNonImposableLines,
   NON_IMPOSABLE_READY,
 } from "@/lib/payroll/non-imposable-lines";
+import { ensurePayslipExceptionalLines } from "@/lib/payroll/exceptional-lines";
 import { recomputePayslipTotals } from "@/lib/payroll/payslip-totals";
 import { loadRules, periodBounds } from "@/lib/payroll/service";
 
@@ -54,8 +59,9 @@ export default async function PayslipPage({
 
   // Show the company non-imposable rubriques on the bulletin before the gestionnaire edits it.
   const seededNonImposable = await ensurePayslipNonImposableLines(session.organizationId, payslip.id);
+  const seededExceptional = await ensurePayslipExceptionalLines(session.organizationId, payslip.id);
   const seededCn = await ensurePayslipNationalContribution(session.organizationId, payslip.id);
-  if (seededNonImposable || seededCn) {
+  if (seededNonImposable || seededExceptional || seededCn) {
     const seeded = await db.payslip.findFirst({
       where: { id: payslipId, periodId, organizationId: session.organizationId },
       include: { lines: { orderBy: { sortOrder: "asc" } }, period: true },
@@ -155,8 +161,14 @@ export default async function PayslipPage({
   }));
   const isNonImposableLine = (line: { code: string; label: string; section: string }) =>
     isNonImposablePayslipLine(line, planItems);
+  const isExceptionalLine = (line: { label: string }) => isExceptionalPayrollItem(line);
+  const visibleLines = payslip.lines.filter(
+    (line) =>
+      exceptionalLineVisibleOnPayslip(line, payslip.type) &&
+      !(payslip.type === "CONGES" && isCongesReplacedPayslipLine(line)),
+  );
 
-  const editLines = payslip.lines.map((l) => ({
+  const editLines = visibleLines.map((l) => ({
     id: l.id,
     code: l.code,
     label: l.label,
@@ -174,9 +186,13 @@ export default async function PayslipPage({
         title={`${snapshot.lastName} ${snapshot.firstName}`}
         description={
           <span className="flex flex-wrap items-center gap-2">
-            Bulletin {periodLabel(payslip.period.year, payslip.period.month)} · matricule {snapshot.matricule}
+            {payslip.type === "CONGES"
+              ? "Bulletin de paie - Congé"
+              : `Bulletin ${periodLabel(payslip.period.year, payslip.period.month)}`}
+            {payslip.type === "CONGES" ? ` · ${periodLabel(payslip.period.year, payslip.period.month)}` : ""}{" "}
+            · matricule {snapshot.matricule}
             <Badge tone={payslip.type === "NORMAL" ? "primary" : payslip.type === "CONGES" ? "warning" : "success"}>
-              {PAYSLIP_TYPES[payslip.type]}
+              {payslip.type === "CONGES" ? "Bulletin de paie - Congé" : PAYSLIP_TYPES[payslip.type]}
             </Badge>
             {snapshot.position ? <Badge>{snapshot.position}</Badge> : null}
             <Badge tone={PERIOD_STATUS[payslip.period.status].tone}>
@@ -261,6 +277,7 @@ export default async function PayslipPage({
             payslipId={payslip.id}
             lines={editLines}
             planItems={planItems}
+            payslipType={payslip.type}
           />
         ) : (
           <TableWrap>
@@ -278,33 +295,68 @@ export default async function PayslipPage({
               </thead>
               <tbody>
                 {ORDER.map((section) => {
-                  const lines = payslip.lines.filter(
-                    (l) => l.section === section && !isNonImposableLine(l),
+                  const lines = visibleLines.filter(
+                    (l) =>
+                      l.section === section &&
+                      !isNonImposableLine(l) &&
+                      !(payslip.type === "CONGES" && isExceptionalLine(l)),
                   );
-                  if (lines.length === 0) return null;
+                  const exceptional =
+                    section === "EARNING" && payslip.type === "CONGES"
+                      ? visibleLines.filter(isExceptionalLine)
+                      : [];
+                  if (lines.length === 0 && !(section === "EARNING" && payslip.type === "CONGES")) return null;
                   return (
-                    <SectionRows
-                      key={section}
-                      title={LINE_SECTIONS[section]}
-                      muted={section.startsWith("EMPLOYER")}
-                    >
-                      {lines.map((l) => (
-                        <Tr
-                          key={l.id}
-                          className={section.startsWith("EMPLOYER") ? "text-muted-foreground" : undefined}
+                    <Fragment key={section}>
+                      {lines.length > 0 ? (
+                        <SectionRows
+                          title={LINE_SECTIONS[section]}
+                          muted={section.startsWith("EMPLOYER")}
                         >
-                          <Td className="font-mono text-xs">{l.code}</Td>
-                          <Td>{l.label}</Td>
-                          <Td className="num">{l.base ? formatNumber(l.base) : ""}</Td>
-                          <Td className="num">{l.rate ? formatNumber(l.rate) : ""}</Td>
-                          <Td className="font-mono text-xs text-muted-foreground">
-                            {l.formula?.trim() || "—"}
-                          </Td>
-                          <Td className="num font-medium">{formatFcfa(l.amount)}</Td>
-                          <Td className="text-xs text-muted-foreground">{l.note ?? ""}</Td>
-                        </Tr>
-                      ))}
-                    </SectionRows>
+                          {lines.map((l) => (
+                            <Tr
+                              key={l.id}
+                              className={section.startsWith("EMPLOYER") ? "text-muted-foreground" : undefined}
+                            >
+                              <Td className="font-mono text-xs">{l.code}</Td>
+                              <Td>{l.label}</Td>
+                              <Td className="num">{l.base ? formatNumber(l.base) : ""}</Td>
+                              <Td className="num">{l.rate ? formatNumber(l.rate) : ""}</Td>
+                              <Td className="font-mono text-xs text-muted-foreground">
+                                {l.formula?.trim() || "—"}
+                              </Td>
+                              <Td className="num font-medium">{formatFcfa(l.amount)}</Td>
+                              <Td className="text-xs text-muted-foreground">{l.note ?? ""}</Td>
+                            </Tr>
+                          ))}
+                        </SectionRows>
+                      ) : null}
+                      {section === "EARNING" && payslip.type === "CONGES" ? (
+                        <SectionRows title="Exceptionnelle">
+                          {exceptional.length === 0 ? (
+                            <Tr>
+                              <Td colSpan={7} className="text-sm text-muted-foreground">
+                                Aucune ligne exceptionnelle.
+                              </Td>
+                            </Tr>
+                          ) : (
+                            exceptional.map((l) => (
+                              <Tr key={l.id}>
+                                <Td className="font-mono text-xs">{l.code}</Td>
+                                <Td>{l.label}</Td>
+                                <Td className="num">{l.base ? formatNumber(l.base) : ""}</Td>
+                                <Td className="num">{l.rate ? formatNumber(l.rate) : ""}</Td>
+                                <Td className="font-mono text-xs text-muted-foreground">
+                                  {l.formula?.trim() || "—"}
+                                </Td>
+                                <Td className="num font-medium">{formatFcfa(l.amount)}</Td>
+                                <Td className="text-xs text-muted-foreground">{l.note ?? ""}</Td>
+                              </Tr>
+                            ))
+                          )}
+                        </SectionRows>
+                      ) : null}
+                    </Fragment>
                   );
                 })}
                 <SectionRows title="Non imposable">

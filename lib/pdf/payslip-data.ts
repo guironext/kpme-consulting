@@ -3,7 +3,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
-import { isNonImposablePayslipLine, type PayrollPlanItemRef } from "@/lib/labels";
+import { exceptionalLineVisibleOnPayslip, isCongesReplacedPayslipLine, isExceptionalPayrollItem, isNonImposablePayslipLine, type PayrollPlanItemRef } from "@/lib/labels";
+import { ensurePayslipExceptionalLines } from "@/lib/payroll/exceptional-lines";
 import { loadLeaveCounterBook } from "@/lib/payroll/leave-counters";
 import { ensurePayslipNationalContribution } from "@/lib/payroll/national-contribution";
 import { ensurePayslipNonImposableLines } from "@/lib/payroll/non-imposable-lines";
@@ -44,6 +45,7 @@ export async function loadPayslipsForPdf(where: Prisma.PayslipWhereInput, organi
   let seeded = false;
   for (const payslip of payslips) {
     if (await ensurePayslipNonImposableLines(organizationId, payslip.id)) seeded = true;
+    if (await ensurePayslipExceptionalLines(organizationId, payslip.id)) seeded = true;
     if (await ensurePayslipNationalContribution(organizationId, payslip.id)) seeded = true;
   }
   let payslipsWithLines = seeded
@@ -223,21 +225,26 @@ function toPdfData(
     period: { year: p.period.year, month: p.period.month, start: bounds.start, end: bounds.end },
     provisional: p.period.status !== "VALIDATED" && p.period.status !== "CLOSED",
     number: p.number,
+    payslipType: p.type,
     paymentLabel,
     employee,
-    lines: p.lines.map((l) => ({
-      code: l.code,
-      label: l.label,
-      section: l.section,
-      base: l.base?.toString() ?? null,
-      rate: l.rate?.toString() ?? null,
-      amount: l.amount.toString(),
-      note: l.note,
-      nonImposable: isNonImposablePayslipLine(
-        { code: l.code, label: l.label, section: l.section },
-        planItems,
-      ),
-    })),
+    lines: p.lines
+      .filter((l) => exceptionalLineVisibleOnPayslip(l, p.type))
+      .filter((l) => p.type !== "CONGES" || !isCongesReplacedPayslipLine(l))
+      .map((l) => ({
+        code: l.code,
+        label: l.label,
+        section: l.section,
+        base: l.base?.toString() ?? null,
+        rate: l.rate?.toString() ?? null,
+        amount: l.amount.toString(),
+        note: l.note,
+        nonImposable: isNonImposablePayslipLine(
+          { code: l.code, label: l.label, section: l.section },
+          planItems,
+        ),
+        exceptional: p.type === "CONGES" && isExceptionalPayrollItem(l),
+      })),
     totals: {
       gross: p.gross.toString(),
       employeeContributions: p.employeeContributions.toString(),

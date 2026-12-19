@@ -55,6 +55,16 @@ export type AccessState =
   /** Signed in with Clerk but never filled the onboarding form. */
   | { status: "new"; userId: string; email: string | null };
 
+const membershipsForUser = cache(async (userId: string) =>
+  withDbRetry(() =>
+    db.membership.findMany({
+      where: { clerkUserId: userId },
+      include: { organization: { select: { id: true, name: true, legalName: true, sigle: true } } },
+      orderBy: { createdAt: "asc" },
+    }),
+  ),
+);
+
 const resolve = cache(async (): Promise<AccessState> => {
   // Partial Prefetching can resolve cookies during prerender; Clerk then hits
   // crypto.getRandomValues(). io() keeps that off the static shell.
@@ -62,13 +72,7 @@ const resolve = cache(async (): Promise<AccessState> => {
   const { userId } = await auth();
   if (!userId) return { status: "signed-out" };
 
-  const memberships = await withDbRetry(() =>
-    db.membership.findMany({
-      where: { clerkUserId: userId },
-      include: { organization: { select: { id: true, name: true, legalName: true, sigle: true } } },
-      orderBy: { createdAt: "asc" },
-    }),
-  );
+  const memberships = await membershipsForUser(userId);
 
   const actives = memberships.filter((m) => m.status === "ACTIVE");
   const preferredOrgId = await readActiveOrgCookie();
@@ -78,13 +82,8 @@ const resolve = cache(async (): Promise<AccessState> => {
   if (active) {
     const orgLabel = active.organization.legalName || active.organization.sigle || active.organization.name;
     try {
-      const { ensurePayrollRollout, ensurePayrollRolloutForAllOrganizations } = await import(
-        "@/lib/payroll/rollout"
-      );
-      for (const membership of actives) {
-        await withDbRetry(() => ensurePayrollRollout(membership.organizationId));
-      }
-      // Companies with no signed-in account, and every existing bulletin, get the same updates.
+      const { ensurePayrollRolloutForAllOrganizations } = await import("@/lib/payroll/rollout");
+      // Keep the page free to query. Companies and bulletins are aligned after the response.
       after(() => {
         void ensurePayrollRolloutForAllOrganizations().catch((error) => {
           console.error("[session] payroll rollout all", { error });
@@ -204,13 +203,7 @@ export async function listUserOrganizations(): Promise<UserOrganization[]> {
   await io();
   const { userId } = await auth();
   if (!userId) return [];
-  const rows = await withDbRetry(() =>
-    db.membership.findMany({
-      where: { clerkUserId: userId, status: "ACTIVE" },
-      include: { organization: { select: { id: true, name: true, legalName: true, sigle: true } } },
-      orderBy: { createdAt: "asc" },
-    }),
-  );
+  const rows = (await membershipsForUser(userId)).filter((membership) => membership.status === "ACTIVE");
   return rows.map((m) => ({
     id: m.organization.id,
     name: m.organization.legalName || m.organization.sigle || m.organization.name,

@@ -7,10 +7,11 @@ import {
   type EditablePayrollItem,
 } from "@/components/settings/payroll-items-manager";
 import { requirePagePermission } from "@/lib/auth/session";
-import { db } from "@/lib/db";
+import { db, withDbRetry } from "@/lib/db";
 import { formatFcfa } from "@/lib/format";
-import { ITEM_CALC, isNonSoumisePayrollItem, itemTypeLabel } from "@/lib/labels";
+import { ITEM_CALC, isExceptionalPayrollItem, isNonSoumisePayrollItem, itemTypeLabel } from "@/lib/labels";
 import { ensureAsciiPayrollItemCodes } from "@/lib/payroll/ascii-item-codes";
+import { ensureExceptionalPayrollItems } from "@/lib/payroll/exceptional-items";
 
 /** Auth + DB reads: Instant Navigations would flag every hop under the shell. */
 export const instant = false;
@@ -20,11 +21,14 @@ export const metadata = { title: "Plan de paie" };
 export default async function PayrollItemsPage() {
   const session = await requirePagePermission("settings:read");
   const canWrite = session.permissions.has("settings:write");
-  await ensureAsciiPayrollItemCodes(session.organizationId);
-  const rows = await db.payrollItem.findMany({
-    where: { organizationId: session.organizationId },
-    orderBy: [{ sortOrder: "asc" }, { code: "asc" }],
-  });
+  await withDbRetry(() => ensureAsciiPayrollItemCodes(session.organizationId));
+  await withDbRetry(() => ensureExceptionalPayrollItems(session.organizationId));
+  const rows = await withDbRetry(() =>
+    db.payrollItem.findMany({
+      where: { organizationId: session.organizationId },
+      orderBy: [{ sortOrder: "asc" }, { code: "asc" }],
+    }),
+  );
 
   const items: EditablePayrollItem[] = rows.map((i) => ({
     id: i.id,
@@ -48,7 +52,7 @@ export default async function PayrollItemsPage() {
     <>
       <PageHeader
         title="Plan de paie"
-        description={`Rubriques de « ${session.organizationName} ». La colonne Code utilise uniquement des codes ASCII numériques (ex. 1000, 1020). Les cotisations CNPS, la taxe d'apprentissage, la FPC, la CN et la rubrique Non imposable (indemnité de transport, acompte paie, assurance) sont affichées pour toutes les sociétés. ${
+        description={`Rubriques de « ${session.organizationName} ». La colonne Code utilise uniquement des codes ASCII numériques (ex. 1000, 1020). Les cotisations CNPS, la taxe d'apprentissage, la FPC, la CN et la rubrique Non imposable (indemnité de transport, acompte paie, assurance) et la rubrique Exceptionnelle (allocation de congé, gratification) sont affichées pour toutes les sociétés. Les lignes exceptionnelles apparaissent sur le bulletin de congés. ${
           canWrite
             ? "Modifiez code, libellé, formule et autres paramètres."
             : "Consultation seule."
@@ -73,7 +77,33 @@ export default async function PayrollItemsPage() {
               </thead>
               <tbody>
                 {items
-                  .filter((i) => !isNonSoumisePayrollItem(i))
+                  .filter((i) => !isNonSoumisePayrollItem(i) && !isExceptionalPayrollItem(i))
+                  .map((i) => (
+                    <Tr key={i.id} className={i.active ? undefined : "opacity-60"}>
+                      <Td className="font-mono text-xs">{i.code}</Td>
+                      <Td>{i.label}</Td>
+                      <Td>{itemTypeLabel(i)}</Td>
+                      <Td className="text-muted-foreground">{ITEM_CALC[i.calc]}</Td>
+                      <Td className="font-mono text-xs text-muted-foreground">
+                        {i.defaultFormula?.trim() || "—"}
+                      </Td>
+                      <Td className="num">{i.exemptCeiling ? formatFcfa(i.exemptCeiling) : "—"}</Td>
+                      <Td>
+                        <Badge tone={i.active ? "success" : "neutral"}>
+                          {i.active ? "Active" : "Inactive"}
+                        </Badge>
+                      </Td>
+                    </Tr>
+                  ))}
+                {items.some((i) => isExceptionalPayrollItem(i)) ? (
+                  <Tr className="hover:bg-transparent">
+                    <Td colSpan={7} className="bg-muted/60 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Exceptionnelle
+                    </Td>
+                  </Tr>
+                ) : null}
+                {items
+                  .filter((i) => isExceptionalPayrollItem(i))
                   .map((i) => (
                     <Tr key={i.id} className={i.active ? undefined : "opacity-60"}>
                       <Td className="font-mono text-xs">{i.code}</Td>

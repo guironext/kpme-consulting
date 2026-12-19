@@ -30,7 +30,10 @@ export interface PayslipPdfData {
     note: string | null;
     /** Hors brut imposable : shown under the Non imposable rubrique, even at 0. */
     nonImposable?: boolean;
+    /** Shown under Exceptionnelle on a bulletin de congés. */
+    exceptional?: boolean;
   }>;
+  payslipType?: string;
   totals: {
     gross: string;
     employeeContributions: string;
@@ -102,6 +105,7 @@ const s = StyleSheet.create({
   companyMeta: { fontSize: 7.5, marginTop: 1.5, color: GRAY },
   titleWrap: { width: "44%", alignItems: "flex-end" },
   title: { fontSize: 22, fontFamily: "ArialNarrow", fontWeight: "bold", letterSpacing: 1.2 },
+  titleConges: { fontSize: 13, fontFamily: "ArialNarrow", fontWeight: "bold", letterSpacing: 0.2, textAlign: "right" },
   periodLine: { fontSize: 9, marginTop: 4, textAlign: "right" },
   provisional: { marginTop: 3, color: "#b00000", fontFamily: "ArialNarrow", fontWeight: "bold", fontSize: 8.5 },
 
@@ -375,7 +379,7 @@ function mergeLines(lines: PayslipPdfData["lines"]): MergedRow[] {
   const map = new Map<string, MergedRow>();
 
   for (const l of lines) {
-    if (l.nonImposable) continue;
+    if (l.nonImposable || l.exceptional) continue;
     const amount = Number(l.amount);
     const isGain = l.section === "EARNING";
     const isEmp =
@@ -427,6 +431,29 @@ function mergeLines(lines: PayslipPdfData["lines"]): MergedRow[] {
   }
 
   return order.map((k) => map.get(k)!);
+}
+
+function exceptionalRows(lines: PayslipPdfData["lines"]): MergedRow[] {
+  const rows: MergedRow[] = [];
+  for (const l of lines) {
+    if (!l.exceptional) continue;
+    const amount = Number(l.amount);
+    const safeAmount = Number.isFinite(amount) ? amount : 0;
+    rows.push({
+      key: `ex:${l.code}:${l.label}:${rows.length}`,
+      code: l.code,
+      label: l.label,
+      nombre: "",
+      base: l.base ? baseFmt(l.base) : "",
+      tauxS: l.rate ? rateFmt(l.rate) : "",
+      gain: pdfAmount(Math.abs(safeAmount)),
+      retS: "",
+      tauxP: "",
+      retP: "",
+      kind: "earning",
+    });
+  }
+  return rows;
 }
 
 /** Non-imposable lines stay on the bulletin even when the amount is 0. */
@@ -493,6 +520,7 @@ function PayslipPage({ data }: { data: PayslipPdfData }) {
   const employerCharges = Number(data.totals.employerContributions) + Number(data.totals.employerTaxes);
   const rows = mergeLines(data.lines);
   const nonImposable = nonImposableRows(data.lines);
+  const exceptional = data.payslipType === "CONGES" ? exceptionalRows(data.lines) : [];
   const category = e.category || "";
   const horaire = e.monthlyHours || "173,33";
   const fullName = `${e.lastName ?? ""} ${e.firstName ?? ""}`.trim() || "—";
@@ -548,7 +576,9 @@ function PayslipPage({ data }: { data: PayslipPdfData }) {
           </View>
         </View>
         <View style={s.titleWrap}>
-          <Text style={s.title}>BULLETIN  DE  PAIE</Text>
+          <Text style={data.payslipType === "CONGES" ? s.titleConges : s.title}>
+            {data.payslipType === "CONGES" ? "Bulletin de paie - Congé" : "BULLETIN  DE  PAIE"}
+          </Text>
           <Text style={s.periodLine}>
             Période du {shortDate(data.period.start)} au {shortDate(data.period.end)}
           </Text>
@@ -639,7 +669,8 @@ function PayslipPage({ data }: { data: PayslipPdfData }) {
           const mid = firstCharge === -1 ? [] : rows.slice(firstCharge, lastCharge + 1);
           const tail = firstCharge === -1 ? [] : rows.slice(lastCharge + 1);
           // Heading + non-imposable lines stay on the A4 grid, including amounts at 0.
-          const fillerCount = Math.max(0, 28 - rows.length - nonImposable.length - 1);
+          const exceptionalSlots = exceptional.length > 0 ? exceptional.length + 1 : 0;
+          const fillerCount = Math.max(0, 28 - rows.length - nonImposable.length - 1 - exceptionalSlots);
           const renderRow = (r: MergedRow) => (
             <View key={r.key} style={s.tr} wrap={false}>
               <Cell width={s.cCode} code>
@@ -672,6 +703,14 @@ function PayslipPage({ data }: { data: PayslipPdfData }) {
           return (
             <>
               {head.map(renderRow)}
+              {exceptional.length > 0 ? (
+                <>
+                  <View style={s.sectionRow} wrap={false}>
+                    <Text style={s.sectionTitle}>Exceptionnelle</Text>
+                  </View>
+                  {exceptional.map(renderRow)}
+                </>
+              ) : null}
               <View style={s.totalRow} wrap={false}>
                 <Text style={s.totalLabel}>Total Brut</Text>
                 <View style={{ width: "14%", paddingHorizontal: 2 }}>

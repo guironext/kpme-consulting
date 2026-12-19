@@ -20,7 +20,7 @@ import { Input, Select } from "@/components/ui/form";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
 import { formatFcfa } from "@/lib/format";
-import { ITEM_CALC, ITEM_TYPE_OPTIONS, isNonSoumisePayrollItem, itemTypeLabel, itemTypeUi } from "@/lib/labels";
+import { ITEM_CALC, ITEM_TYPE_OPTIONS, isExceptionalPayrollItem, isNonSoumisePayrollItem, itemTypeLabel, itemTypeUi } from "@/lib/labels";
 
 export type EditablePayrollItem = {
   id: string;
@@ -215,7 +215,8 @@ export function PayrollItemsManager({ items }: { items: EditablePayrollItem[] })
     ...new Set(items.map((i) => i.code.trim().toUpperCase()).filter(Boolean)),
   ].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   const codesListId = "payroll-item-codes-inline";
-  const submittedItems = items.filter((i) => !isNonSoumisePayrollItem(i));
+  const submittedItems = items.filter((i) => !isNonSoumisePayrollItem(i) && !isExceptionalPayrollItem(i));
+  const exceptionalItems = items.filter((i) => isExceptionalPayrollItem(i) && !isNonSoumisePayrollItem(i));
   const nonSoumiseItems = items.filter((i) => isNonSoumisePayrollItem(i));
 
   const renderItemRow = (i: EditablePayrollItem) => (
@@ -372,6 +373,17 @@ export function PayrollItemsManager({ items }: { items: EditablePayrollItem[] })
             </thead>
             <tbody>
               {submittedItems.map(renderItemRow)}
+              {exceptionalItems.length > 0 ? (
+                <Tr className="hover:bg-transparent">
+                  <Td
+                    colSpan={10}
+                    className="bg-muted/60 text-xs font-semibold uppercase tracking-wide text-muted-foreground"
+                  >
+                    Exceptionnelle
+                  </Td>
+                </Tr>
+              ) : null}
+              {exceptionalItems.map(renderItemRow)}
               {nonSoumiseItems.length > 0 ? (
                 <Tr className="hover:bg-transparent">
                   <Td
