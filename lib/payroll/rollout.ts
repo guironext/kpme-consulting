@@ -6,8 +6,12 @@ import { ensureExceptionalPayrollItems } from "@/lib/payroll/exceptional-items";
 import { ensurePayslipExceptionalLines } from "@/lib/payroll/exceptional-lines";
 import { ensurePayslipNonImposableLines } from "@/lib/payroll/non-imposable-lines";
 import { recomputeOrganizationPayslipTotals } from "@/lib/payroll/payslip-totals";
-import { alignItsAbatementAcrossOrganizations, ensurePayslipItsAbatement } from "@/lib/payroll/its-abatement";
-import { ensureCmuRules, ensurePayslipCmu } from "@/lib/payroll/cmu";
+import {
+  alignItsAbatementAcrossOrganizations,
+  applySharedItsAbatementToOrganization,
+  ensurePayslipItsAbatement,
+} from "@/lib/payroll/its-abatement";
+import { applySharedCmuAmountsToOrganization, ensureCmuRules, ensurePayslipCmu } from "@/lib/payroll/cmu";
 
 const rolledOut = new Set<string>();
 const totalsAligned = new Set<string>();
@@ -49,6 +53,8 @@ export async function ensurePayrollRollout(organizationId: string): Promise<void
     await ensureExceptionalPayrollItems(organizationId);
     await ensureNationalContributionRule(organizationId);
     await ensureCmuRules(organizationId);
+    await applySharedCmuAmountsToOrganization(organizationId);
+    await applySharedItsAbatementToOrganization(organizationId);
     await ensurePaidLeaveType(organizationId);
 
     const payslips = await db.payslip.findMany({
@@ -89,4 +95,8 @@ export async function ensurePayrollRolloutForAllOrganizations(): Promise<void> {
     });
   }
   await allOrganizationsRollout;
+  const organizations = await db.organization.findMany({ select: { id: true } });
+  for (const organization of organizations) {
+    if (!rolledOut.has(organization.id)) await ensurePayrollRollout(organization.id);
+  }
 }

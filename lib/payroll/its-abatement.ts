@@ -25,19 +25,71 @@ async function withClosedPayslipWrites<T>(needed: boolean, fn: () => Promise<T>)
   }
 }
 
+async function existingOrganizationIds(exceptId?: string): Promise<string[]> {
+  const organizations = await db.organization.findMany({ select: { id: true } });
+  return organizations.map((organization) => organization.id).filter((id) => id !== exceptId);
+}
+
 /** Latest saved abatement, shared by every company. */
-export async function latestItsAbatement(): Promise<{
+export async function latestItsAbatement(exceptOrganizationId?: string): Promise<{
   value: string;
   effectiveFrom: Date;
   source: string | null;
 } | null> {
+  const organizationIds = await existingOrganizationIds(exceptOrganizationId);
+  if (organizationIds.length === 0) return null;
   const row = await db.legalRule.findFirst({
-    where: { code: RULE_CODE },
+    where: { code: RULE_CODE, organizationId: { in: organizationIds } },
     orderBy: [{ createdAt: "desc" }, { effectiveFrom: "desc" }],
     select: { value: true, effectiveFrom: true, source: true },
   });
   if (!row) return null;
   return { value: row.value.toString(), effectiveFrom: row.effectiveFrom, source: row.source };
+}
+
+/** Copy the abatement already used by the other companies onto this one. */
+export async function applySharedItsAbatementToOrganization(organizationId: string): Promise<void> {
+  const latest = await latestItsAbatement(organizationId);
+  if (!latest) return;
+  const existing = await db.legalRule.findMany({
+    where: { organizationId, code: RULE_CODE },
+    select: { id: true, value: true, effectiveFrom: true },
+  });
+  if (existing.length === 0) {
+    await db.legalRule.create({
+      data: {
+        organizationId,
+        code: RULE_CODE,
+        label: RULE_LABEL,
+        unit: "RATE",
+        group: "ITS",
+        value: latest.value,
+        effectiveFrom: latest.effectiveFrom,
+        source: latest.source,
+      },
+    });
+    return;
+  }
+  if (existing.every((row) => row.value.toString() === latest.value)) return;
+  await db.legalRule.updateMany({
+    where: { organizationId, code: RULE_CODE },
+    data: { value: latest.value, source: latest.source },
+  });
+  const hasDate = existing.some((row) => toIsoDate(row.effectiveFrom) === toIsoDate(latest.effectiveFrom));
+  if (!hasDate) {
+    await db.legalRule.create({
+      data: {
+        organizationId,
+        code: RULE_CODE,
+        label: RULE_LABEL,
+        unit: "RATE",
+        group: "ITS",
+        value: latest.value,
+        effectiveFrom: latest.effectiveFrom,
+        source: latest.source,
+      },
+    });
+  }
 }
 
 /**

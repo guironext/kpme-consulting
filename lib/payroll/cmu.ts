@@ -134,6 +134,28 @@ export async function saveCmuRuleForAllOrganizations(input: {
   }
 }
 
+/** Copy the CMU amounts already used by the other companies onto this one. */
+export async function applySharedCmuAmountsToOrganization(organizationId: string): Promise<void> {
+  await ensureCmuRules(organizationId);
+  const organizations = await db.organization.findMany({ select: { id: true } });
+  const otherIds = organizations.map((organization) => organization.id).filter((id) => id !== organizationId);
+  for (const rule of CMU_RULES) {
+    const latest =
+      otherIds.length === 0
+        ? null
+        : await db.legalRule.findFirst({
+            where: { code: rule.code, organizationId: { in: otherIds } },
+            orderBy: [{ createdAt: "desc" }, { effectiveFrom: "desc" }],
+            select: { value: true },
+          });
+    const value = latest?.value.toString() ?? DEFAULT_AMOUNT;
+    await db.legalRule.updateMany({
+      where: { organizationId, code: rule.code },
+      data: { value, label: rule.label },
+    });
+  }
+}
+
 /** Set every CMU amount to 500 F on every company. */
 export async function applyCmuAmountsOf500(): Promise<void> {
   const organizations = await db.organization.findMany({ select: { id: true } });

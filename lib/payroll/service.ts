@@ -97,6 +97,11 @@ export async function calculatePeriod(
   const startDate = new Date(`${start}T00:00:00.000Z`);
   const endDate = new Date(`${end}T00:00:00.000Z`);
 
+  const { alignItsAbatementAcrossOrganizations } = await import("@/lib/payroll/its-abatement");
+  const { applySharedCmuAmountsToOrganization } = await import("@/lib/payroll/cmu");
+  await applySharedCmuAmountsToOrganization(orgId);
+  await alignItsAbatementAcrossOrganizations();
+
   const [rules, organization, itemRows, contracts, activeEmployees, recurring, variables, previous] =
     await Promise.all([
       loadRules(orgId, end),
@@ -397,10 +402,12 @@ export async function calculatePeriod(
   for (const slip of periodSlips) await ensurePayslipExceptionalLines(orgId, slip.id);
   const { ensurePeriodNationalContribution } = await import("@/lib/payroll/national-contribution");
   await ensurePeriodNationalContribution(orgId, periodId);
-  const { alignItsAbatementAcrossOrganizations, ensurePayslipItsAbatement } = await import("@/lib/payroll/its-abatement");
+  const { ensurePayslipItsAbatement } = await import("@/lib/payroll/its-abatement");
   await alignItsAbatementAcrossOrganizations();
   const calculatedSlips = await db.payslip.findMany({ where: { organizationId: orgId, periodId }, select: { id: true } });
   for (const slip of calculatedSlips) await ensurePayslipItsAbatement(orgId, slip.id);
+  const { ensurePayslipCmu } = await import("@/lib/payroll/cmu");
+  for (const slip of calculatedSlips) await ensurePayslipCmu(orgId, slip.id);
   const { recomputePayslipTotals } = await import("@/lib/payroll/payslip-totals");
   const periodPayslips = await db.payslip.findMany({ where: { organizationId: orgId, periodId }, select: { id: true } });
   for (const payslip of periodPayslips) await recomputePayslipTotals(orgId, payslip.id);
@@ -457,6 +464,11 @@ export async function calculateEmployeePayslip(
   if (!owned) {
     throw new UserError("Ce salarié n'appartient pas à la société active.");
   }
+
+  const { alignItsAbatementAcrossOrganizations } = await import("@/lib/payroll/its-abatement");
+  const { applySharedCmuAmountsToOrganization } = await import("@/lib/payroll/cmu");
+  await applySharedCmuAmountsToOrganization(orgId);
+  await alignItsAbatementAcrossOrganizations();
 
   const [rules, organization, itemRows, contract, recurring, variables, previous] = await Promise.all([
     loadRules(orgId, end),
@@ -755,6 +767,8 @@ export async function calculateEmployeePayslip(
   await ensurePayslipNationalContribution(orgId, payslipId);
   const { ensurePayslipItsAbatement } = await import("@/lib/payroll/its-abatement");
   await ensurePayslipItsAbatement(orgId, payslipId);
+  const { ensurePayslipCmu } = await import("@/lib/payroll/cmu");
+  await ensurePayslipCmu(orgId, payslipId);
   const { recomputePayslipTotals } = await import("@/lib/payroll/payslip-totals");
   await recomputePayslipTotals(orgId, payslipId);
 
