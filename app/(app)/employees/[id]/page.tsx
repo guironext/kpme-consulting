@@ -15,8 +15,10 @@ import { pathsFor } from "@/lib/auth/app-paths";
 import { requireSession } from "@/lib/auth/session";
 import { maskIban } from "@/lib/crypto";
 import { db } from "@/lib/db";
-import { formatDate, formatFcfa, periodLabel, toIsoDate } from "@/lib/format";
+import { formatDate, formatFcfa, formatNumber, periodLabel, toIsoDate } from "@/lib/format";
 import { CONTRACT_TYPES, EMPLOYEE_STATUS, GENDER, MARITAL_STATUS, RELATION } from "@/lib/labels";
+import { ensureAsciiPayrollItemCodes } from "@/lib/payroll/ascii-item-codes";
+import { ensureExceptionalPayrollItems } from "@/lib/payroll/exceptional-items";
 import { suggestTaxParts } from "@/lib/payroll/tax-parts";
 import { AddRecurringForm } from "@/components/employees/add-recurring-form";
 import {
@@ -33,6 +35,18 @@ import {
 export const instant = false;
 
 export const metadata = { title: "Fiche salarié" };
+
+function recurringValue(row: {
+  amount: { toString(): string } | null;
+  quantity: { toString(): string } | null;
+  rate: { toString(): string } | null;
+  item: { calc: string };
+}): string {
+  if (row.item.calc === "OVERTIME") return `${formatNumber(row.quantity)} h`;
+  if (row.item.calc === "ABSENCE_DAYS") return `${formatNumber(row.quantity)} j`;
+  if (row.item.calc === "RATE_OF_BASE") return `${formatNumber(row.rate)} %`;
+  return formatFcfa(row.amount, true);
+}
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -82,12 +96,25 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
   const payrollBase = pathsFor(session.role).payroll;
   const canWrite = has("employee:write");
   const canSalary = has("employee:salary");
+  if (canWrite) {
+    await ensureAsciiPayrollItemCodes(session.organizationId);
+    await ensureExceptionalPayrollItems(session.organizationId);
+  }
   const [items, categories] = canWrite
     ? await Promise.all([
         db.payrollItem.findMany({
-          where: { organizationId: session.organizationId, active: true, calc: "AMOUNT" },
-          orderBy: [{ kind: "asc" }, { sortOrder: "asc" }, { label: "asc" }],
-          select: { id: true, code: true, label: true, kind: true },
+          where: { organizationId: session.organizationId },
+          orderBy: [{ sortOrder: "asc" }, { code: "asc" }],
+          select: {
+            id: true,
+            code: true,
+            label: true,
+            kind: true,
+            calc: true,
+            taxable: true,
+            cnpsSubject: true,
+            active: true,
+          },
         }),
         db.salaryCategory.findMany({ where: { organizationId: session.organizationId }, orderBy: [{ code: "asc" }, { step: "asc" }] }),
       ])
@@ -437,7 +464,7 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
                   <tr>
                     <Th>Code</Th>
                     <Th>Rubrique</Th>
-                    <Th className="text-right">Montant</Th>
+                    <Th className="text-right">Valeur</Th>
                     <Th>Depuis</Th>
                     <Th>Jusqu&apos;au</Th>
                     <Th />
@@ -453,7 +480,7 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
                           {r.item.kind === "GAIN" ? "Gain" : "Retenue"}
                         </span>
                       </Td>
-                      <Td className="num">{formatFcfa(r.amount, true)}</Td>
+                      <Td className="num">{recurringValue(r)}</Td>
                       <Td>{formatDate(r.startDate)}</Td>
                       <Td>{formatDate(r.endDate)}</Td>
                       <Td className="text-right">
@@ -478,7 +505,11 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
                 id: i.id,
                 code: i.code,
                 label: i.label,
-                kind: i.kind as "GAIN" | "DEDUCTION",
+                kind: i.kind,
+                calc: i.calc,
+                taxable: i.taxable,
+                cnpsSubject: i.cnpsSubject,
+                active: i.active,
               }))}
               takenItemIds={employee.recurringElements
                 .filter((r) => !r.endDate || r.endDate >= today)

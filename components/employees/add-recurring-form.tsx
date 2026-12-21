@@ -1,21 +1,38 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { addRecurring } from "@/app/(app)/employees/actions";
 import { ActionForm } from "@/components/ui/action-form";
 import { Field } from "@/components/ui/field";
 import { Input, Select } from "@/components/ui/form";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { toIsoDate } from "@/lib/format";
+import { isExceptionalPayrollItem, isNonSoumisePayrollItem } from "@/lib/labels";
 
 export type RecurringItemOption = {
   id: string;
   code: string;
   label: string;
   kind: "GAIN" | "DEDUCTION";
+  calc: "AMOUNT" | "OVERTIME" | "ABSENCE_DAYS" | "RATE_OF_BASE";
+  taxable: boolean;
+  cnpsSubject: boolean;
+  active: boolean;
 };
 
-/** Add a recurring payroll element — pick an existing rubrique or create a new one. */
+const VALUE_FIELD = {
+  AMOUNT: { name: "amount", label: "Montant (FCFA)", placeholder: "30 000" },
+  OVERTIME: { name: "quantity", label: "Heures", placeholder: "8" },
+  ABSENCE_DAYS: { name: "quantity", label: "Jours", placeholder: "1" },
+  RATE_OF_BASE: { name: "rate", label: "Taux (%)", placeholder: "10" },
+} as const;
+
+function optionLabel(item: RecurringItemOption, taken: boolean): string {
+  const flags = [taken ? "déjà présent" : null, item.active ? null : "inactive"].filter(Boolean);
+  return `${item.code} — ${item.label}${flags.length ? ` (${flags.join(", ")})` : ""}`;
+}
+
+/** Add a recurring payroll element — pick any plan rubrique or create a new one. */
 export function AddRecurringForm({
   employeeId,
   items,
@@ -27,10 +44,23 @@ export function AddRecurringForm({
   takenItemIds: string[];
 }) {
   const [mode, setMode] = useState<"existing" | "new">("existing");
-  const gains = items.filter((i) => i.kind === "GAIN");
-  const deductions = items.filter((i) => i.kind === "DEDUCTION");
+  const [itemId, setItemId] = useState("");
   const taken = new Set(takenItemIds);
   const today = toIsoDate(new Date());
+  const selected = items.find((item) => item.id === itemId);
+  const calc = mode === "new" ? "AMOUNT" : (selected?.calc ?? "AMOUNT");
+  const valueField = VALUE_FIELD[calc];
+
+  const groups = useMemo(() => {
+    const plan = items.filter((item) => !isNonSoumisePayrollItem(item) && !isExceptionalPayrollItem(item));
+    const exceptional = items.filter((item) => isExceptionalPayrollItem(item) && !isNonSoumisePayrollItem(item));
+    const nonImposable = items.filter((item) => isNonSoumisePayrollItem(item));
+    return [
+      { label: "Rubriques", items: plan },
+      { label: "Exceptionnelle", items: exceptional },
+      { label: "Non imposable", items: nonImposable },
+    ].filter((group) => group.items.length > 0);
+  }, [items]);
 
   return (
     <div className="border-t border-border p-5">
@@ -38,7 +68,7 @@ export function AddRecurringForm({
         <div>
           <p className="text-sm font-medium">Ajouter un élément récurrent</p>
           <p className="text-xs text-muted-foreground">
-            Gains ou retenues appliqués chaque mois. Vous pouvez aussi créer une nouvelle rubrique.
+            Toutes les rubriques du plan de paie sont disponibles. Vous pouvez aussi créer une nouvelle rubrique.
           </p>
         </div>
         <div className="flex rounded-md border border-border p-0.5 text-xs">
@@ -64,35 +94,31 @@ export function AddRecurringForm({
         action={addRecurring.bind(null, employeeId)}
         className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-6"
         resetOnSuccess
+        onSuccess={() => setItemId("")}
       >
         <input type="hidden" name="mode" value={mode} />
 
         {mode === "existing" ? (
           <Field label="Rubrique" name="itemId" className="sm:col-span-2 lg:col-span-2">
-            <Select id="itemId" name="itemId" required defaultValue="">
+            <Select
+              id="itemId"
+              name="itemId"
+              required
+              value={itemId}
+              onChange={(event) => setItemId(event.target.value)}
+            >
               <option value="" disabled>
                 Choisir une rubrique…
               </option>
-              {gains.length > 0 ? (
-                <optgroup label="Gains">
-                  {gains.map((i) => (
-                    <option key={i.id} value={i.id}>
-                      {i.code} — {i.label}
-                      {taken.has(i.id) ? " (déjà présent)" : ""}
+              {groups.map((group) => (
+                <optgroup key={group.label} label={group.label}>
+                  {group.items.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {optionLabel(item, taken.has(item.id))}
                     </option>
                   ))}
                 </optgroup>
-              ) : null}
-              {deductions.length > 0 ? (
-                <optgroup label="Retenues">
-                  {deductions.map((i) => (
-                    <option key={i.id} value={i.id}>
-                      {i.code} — {i.label}
-                      {taken.has(i.id) ? " (déjà présent)" : ""}
-                    </option>
-                  ))}
-                </optgroup>
-              ) : null}
+              ))}
             </Select>
           </Field>
         ) : (
@@ -121,8 +147,14 @@ export function AddRecurringForm({
           </>
         )}
 
-        <Field label="Montant (FCFA)" name="amount">
-          <Input id="amount" name="amount" inputMode="numeric" required placeholder="30 000" />
+        <Field label={valueField.label} name={valueField.name}>
+          <Input
+            id={valueField.name}
+            name={valueField.name}
+            inputMode="decimal"
+            required
+            placeholder={valueField.placeholder}
+          />
         </Field>
         <Field label="À partir du" name="startDate" id="startDate-rec">
           <Input id="startDate-rec" name="startDate" type="date" required defaultValue={today} />

@@ -64,7 +64,10 @@ export default async function VariablesPage({ params }: { params: Promise<{ peri
       if (item) values[v.itemId] = valueOf(v, item.calc);
     }
     for (const r of recurring.filter((x) => x.employeeId === e.id)) {
-      if (itemById.has(r.itemId) && r.amount) rec[r.itemId] = new Intl.NumberFormat("fr-FR").format(Number(r.amount));
+      const recurringValue = r.amount ?? r.quantity ?? r.rate;
+      if (itemById.has(r.itemId) && recurringValue) {
+        rec[r.itemId] = new Intl.NumberFormat("fr-FR").format(Number(recurringValue));
+      }
     }
     return { employeeId: e.id, label: `${e.lastName} ${e.firstName}`, matricule: e.matricule, values, recurring: rec };
   });

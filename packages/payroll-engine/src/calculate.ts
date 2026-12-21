@@ -117,7 +117,7 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
   earnings.push({
     line: {
       code: lineCodes.BASE_SALARY,
-      label: "Salaire de base",
+      label: "Salaire catégoriel",
       section: "EARNING",
       base: baseSalary,
       rate: isPartial ? pct(prorataRatio).toDecimalPlaces(4) : null,

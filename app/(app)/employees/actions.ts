@@ -17,6 +17,7 @@ import {
   isoDate,
   optionalIsoDate,
   optionalText,
+  moneyString,
   positiveMoney,
   requiredText,
 } from "@/lib/validation/common";
@@ -702,6 +703,8 @@ const recurringSchema = z
     newLabel: optionalText(120),
     newKind: z.enum(["GAIN", "DEDUCTION"]).optional(),
     amount: positiveMoney.optional(),
+    quantity: moneyString.optional(),
+    rate: moneyString.optional(),
     startDate: isoDate,
     endDate: optionalIsoDate,
   })
@@ -716,9 +719,9 @@ const recurringSchema = z
       if (!value.newLabel) {
         ctx.addIssue({ code: "custom", path: ["newLabel"], message: "Libellé requis." });
       }
-    }
-    if (!value.amount) {
-      ctx.addIssue({ code: "custom", path: ["amount"], message: "Montant requis." });
+      if (!value.amount) {
+        ctx.addIssue({ code: "custom", path: ["amount"], message: "Montant requis." });
+      }
     }
   });
 
@@ -738,7 +741,6 @@ export async function addRecurring(
       select: { id: true },
     });
     if (!employee) throw new UserError("Salarié introuvable.");
-    if (!input.amount) throw new UserError("Montant requis.");
     if (input.endDate && input.endDate < input.startDate) {
       throw new UserError("La date de fin doit être postérieure au début.");
     }
@@ -754,7 +756,9 @@ export async function addRecurring(
       });
       if (existing) {
         if (existing.calc !== "AMOUNT") {
-          throw new UserError(`La rubrique ${existing.code} n'accepte pas un montant récurrent.`);
+          throw new UserError(
+            `La rubrique ${existing.code} existe déjà. Choisissez-la dans la liste des rubriques.`,
+          );
         }
         item = existing;
       } else {
@@ -775,13 +779,20 @@ export async function addRecurring(
     }
 
     if (!item) throw new UserError("Rubrique invalide.");
-    if (item.calc !== "AMOUNT") {
-      throw new UserError("Seules les rubriques à montant peuvent être récurrentes.");
-    }
-    if (!item.active) throw new UserError("Cette rubrique est inactive.");
 
     const resolved = item;
-    const amount = input.amount;
+    const amount = resolved.calc === "AMOUNT" ? input.amount : null;
+    const quantity =
+      resolved.calc === "OVERTIME" || resolved.calc === "ABSENCE_DAYS" ? input.quantity : null;
+    const rate = resolved.calc === "RATE_OF_BASE" ? input.rate : null;
+    if (resolved.calc === "AMOUNT" && !amount) throw new UserError("Montant requis.");
+    if ((resolved.calc === "OVERTIME" || resolved.calc === "ABSENCE_DAYS") && !quantity) {
+      throw new UserError(resolved.calc === "OVERTIME" ? "Nombre d'heures requis." : "Nombre de jours requis.");
+    }
+    if (resolved.calc === "RATE_OF_BASE" && !rate) throw new UserError("Taux requis.");
+    if (quantity && Number(quantity) < 0) throw new UserError("La valeur doit être positive.");
+    if (rate && Number(rate) < 0) throw new UserError("Le taux doit être positif.");
+    const storedValue = amount ?? quantity ?? rate ?? "";
 
     const duplicate = await db.recurringElement.findFirst({
       where: {
@@ -805,6 +816,8 @@ export async function addRecurring(
           employeeId,
           itemId: resolved.id,
           amount,
+          quantity,
+          rate,
           startDate: fromIsoDate(input.startDate),
           endDate: input.endDate ? fromIsoDate(input.endDate) : null,
         },
@@ -815,11 +828,13 @@ export async function addRecurring(
           action: "recurring.create",
           entity: "RecurringElement",
           entityId: created.id,
-          summary: `Élément récurrent ${resolved.code} : ${amount} FCFA.`,
+          summary: `Élément récurrent ${resolved.code} : ${storedValue}.`,
           after: {
             code: resolved.code,
             label: resolved.label,
             amount,
+            quantity,
+            rate,
             startDate: input.startDate,
             endDate: input.endDate ?? null,
             createdItem: input.mode === "new",
