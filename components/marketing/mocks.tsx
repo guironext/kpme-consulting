@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
  */
 
 const PAYSLIP_LINES: Array<{ label: string; detail?: string; amount: number; tone?: "plus" | "minus" }> = [
-  { label: "Salaire catégoriel", amount: 620_000, tone: "plus" },
+  { label: "Salaire de base", amount: 620_000, tone: "plus" },
   { label: "Prime d'ancienneté", detail: "6 % du salaire de base", amount: 37_200, tone: "plus" },
   { label: "CNPS – Retraite (salarié)", detail: "6,3 % sur 657 200", amount: -41_404, tone: "minus" },
   { label: "CMU (salarié)", amount: -500, tone: "minus" },

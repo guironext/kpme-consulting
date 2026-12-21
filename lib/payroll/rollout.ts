@@ -12,7 +12,6 @@ import {
   ensurePayslipItsAbatement,
 } from "@/lib/payroll/its-abatement";
 import { applySharedCmuAmountsToOrganization, ensureCmuRules, ensurePayslipCmu } from "@/lib/payroll/cmu";
-import { ensurePayslipBaseSalaryLabel } from "@/lib/payroll/base-salary-label";
 
 const rolledOut = new Set<string>();
 const totalsAligned = new Set<string>();
@@ -68,7 +67,6 @@ export async function ensurePayrollRollout(organizationId: string): Promise<void
       await ensurePayslipNationalContribution(organizationId, payslip.id);
       await ensurePayslipItsAbatement(organizationId, payslip.id);
       await ensurePayslipCmu(organizationId, payslip.id);
-      await ensurePayslipBaseSalaryLabel(organizationId, payslip.id);
     }
     rolledOut.add(organizationId);
   }

@@ -22,7 +22,6 @@ import {
   totalsFromLines,
 } from "./formula-catalog";
 import { ensurePayslipNonImposableLines, ensurePeriodNonImposableLines } from "./non-imposable-lines";
-import { bulletinLineLabel } from "./base-salary-label";
 
 type SessionLike = Pick<AppSession, "organizationId" | "userId" | "displayName">;
 
@@ -262,7 +261,7 @@ export async function calculatePeriod(
       const enrichedLines = applyFormulasToLines(
         result.lines.map((line) => ({
           code: line.code,
-          label: bulletinLineLabel(line.label, "NORMAL"),
+          label: line.label,
           section: line.section,
           base: line.base?.toString() ?? null,
           rate: line.rate?.toString() ?? null,
@@ -327,7 +326,7 @@ export async function calculatePeriod(
           organizationId: orgId,
           payslipId: id,
           code: line.code,
-          label: bulletinLineLabel(line.label, "NORMAL"),
+          label: line.label,
           section: line.section as Prisma.PayslipLineCreateManyInput["section"],
           base: line.base,
           rate: line.rate,
@@ -409,8 +408,6 @@ export async function calculatePeriod(
   for (const slip of calculatedSlips) await ensurePayslipItsAbatement(orgId, slip.id);
   const { ensurePayslipCmu } = await import("@/lib/payroll/cmu");
   for (const slip of calculatedSlips) await ensurePayslipCmu(orgId, slip.id);
-  const { ensurePayslipBaseSalaryLabel } = await import("@/lib/payroll/base-salary-label");
-  for (const slip of calculatedSlips) await ensurePayslipBaseSalaryLabel(orgId, slip.id);
   const { recomputePayslipTotals } = await import("@/lib/payroll/payslip-totals");
   const periodPayslips = await db.payslip.findMany({ where: { organizationId: orgId, periodId }, select: { id: true } });
   for (const payslip of periodPayslips) await recomputePayslipTotals(orgId, payslip.id);
@@ -606,7 +603,7 @@ export async function calculateEmployeePayslip(
   const enrichedLines = applyFormulasToLines(
     result.lines.map((line) => ({
       code: line.code,
-      label: bulletinLineLabel(line.label, payslipType),
+      label: line.label,
       section: line.section,
       base: line.base?.toString() ?? null,
       rate: line.rate?.toString() ?? null,
@@ -708,7 +705,7 @@ export async function calculateEmployeePayslip(
           organizationId: orgId,
           payslipId,
           code: line.code,
-          label: bulletinLineLabel(line.label, payslipType),
+          label: line.label,
           section: line.section as
             | "EARNING"
             | "EMPLOYEE_CONTRIBUTION"
@@ -772,8 +769,6 @@ export async function calculateEmployeePayslip(
   await ensurePayslipItsAbatement(orgId, payslipId);
   const { ensurePayslipCmu } = await import("@/lib/payroll/cmu");
   await ensurePayslipCmu(orgId, payslipId);
-  const { ensurePayslipBaseSalaryLabel } = await import("@/lib/payroll/base-salary-label");
-  await ensurePayslipBaseSalaryLabel(orgId, payslipId);
   const { recomputePayslipTotals } = await import("@/lib/payroll/payslip-totals");
   await recomputePayslipTotals(orgId, payslipId);
 

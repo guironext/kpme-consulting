@@ -29,7 +29,6 @@ import { formatLeaveDay } from "@/lib/payroll/leave-accrual";
 import { loadLeaveCounterBook } from "@/lib/payroll/leave-counters";
 import { ensurePayslipNationalContribution } from "@/lib/payroll/national-contribution";
 import { ensurePayslipItsAbatement } from "@/lib/payroll/its-abatement";
-import { bulletinLineLabel, ensurePayslipBaseSalaryLabel } from "@/lib/payroll/base-salary-label";
 import {
   ensurePayslipNonImposableLines,
   NON_IMPOSABLE_READY,
@@ -65,8 +64,7 @@ export default async function PayslipPage({
   const seededExceptional = await ensurePayslipExceptionalLines(session.organizationId, payslip.id);
   const seededCn = await ensurePayslipNationalContribution(session.organizationId, payslip.id);
   const seededIts = await ensurePayslipItsAbatement(session.organizationId, payslip.id);
-  const seededBaseSalary = await ensurePayslipBaseSalaryLabel(session.organizationId, payslip.id);
-  if (seededNonImposable || seededExceptional || seededCn || seededIts || seededBaseSalary) {
+  if (seededNonImposable || seededExceptional || seededCn || seededIts) {
     const seeded = await db.payslip.findFirst({
       where: { id: payslipId, periodId, organizationId: session.organizationId },
       include: { lines: { orderBy: { sortOrder: "asc" } }, period: true },
@@ -170,13 +168,11 @@ export default async function PayslipPage({
     (line) => isNonImposableLine(line) && nonImposableLineVisible(line.amount.toString()),
   );
   const isExceptionalLine = (line: { label: string }) => isExceptionalPayrollItem(line);
-  const visibleLines = payslip.lines
-    .filter(
-      (line) =>
-        exceptionalLineVisibleOnPayslip(line, payslip.type) &&
-        !(payslip.type === "CONGES" && isCongesReplacedPayslipLine(line)),
-    )
-    .map((line) => ({ ...line, label: bulletinLineLabel(line.label, payslip.type) }));
+  const visibleLines = payslip.lines.filter(
+    (line) =>
+      exceptionalLineVisibleOnPayslip(line, payslip.type) &&
+      !(payslip.type === "CONGES" && isCongesReplacedPayslipLine(line)),
+  );
 
   const editLines = visibleLines.map((l) => ({
     id: l.id,

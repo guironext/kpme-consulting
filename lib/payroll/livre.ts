@@ -1,6 +1,5 @@
 import "server-only";
 import { db } from "@/lib/db";
-import { isBaseSalaryPayslipLine } from "@/lib/labels";
 
 /** Data of the "livre de paie" (one row per employee) and "journal de paie" (totals per rubrique). */
 export async function loadLivre(organizationId: string, periodId: string) {
@@ -35,16 +34,7 @@ export async function loadLivre(organizationId: string, periodId: string) {
   const journal = new Map<string, { code: string; label: string; section: string; amount: number; sortOrder: number }>();
   for (const p of payslips) {
     for (const l of p.lines) {
-      const label =
-        p.type === "NORMAL" && isBaseSalaryPayslipLine(l) ? "Salaire catégoriel" : l.label;
-      const entry = journal.get(l.code) ?? {
-        code: l.code,
-        label,
-        section: l.section,
-        amount: 0,
-        sortOrder: l.sortOrder,
-      };
-      if (p.type === "NORMAL" && isBaseSalaryPayslipLine(l)) entry.label = "Salaire catégoriel";
+      const entry = journal.get(l.code) ?? { code: l.code, label: l.label, section: l.section, amount: 0, sortOrder: l.sortOrder };
       entry.amount += Number(l.amount);
       journal.set(l.code, entry);
     }

@@ -211,7 +211,7 @@ function systemKeyForLine(code: string, label: string): keyof typeof SYSTEM_LINE
   );
   if (fromDefault) return fromDefault[0];
   const key = labelKey(label);
-  if (/salaire de base/.test(key) || /salaire categoriel/.test(key)) return "BASE_SALARY";
+  if (/salaire de base/.test(key)) return "BASE_SALARY";
   if (/prime d anciennete/.test(key)) return "SENIORITY";
   if (/retraite/.test(key) && /salarial/.test(key)) return "CNPS_PENSION_EMPLOYEE";
   if (/retraite/.test(key) && /patronal/.test(key)) return "CNPS_PENSION_EMPLOYER";

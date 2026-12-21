@@ -17,7 +17,6 @@ import {
   type IssuablePayslipType,
 } from "@/lib/payroll/service";
 import { syncFormulasAcrossUserCompanies, totalsFromLines } from "@/lib/payroll/formula-catalog";
-import { bulletinLineLabel } from "@/lib/payroll/base-salary-label";
 import {
   evaluateLineFormula,
   FormulaError,
@@ -400,7 +399,7 @@ export async function updatePayslipLines(
         id: line.id,
         isNew: line.id.startsWith("new:"),
         code: line.code.trim().toUpperCase(),
-        label: bulletinLineLabel(line.label.trim(), payslip.type),
+        label: line.label.trim(),
         section: line.section,
         base: base === null ? null : String(base),
         rate: rate === null ? null : String(rate),
