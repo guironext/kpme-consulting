@@ -20,6 +20,7 @@ export interface ImportReport {
   created: number;
   errors: RowError[];
   unknownHeaders: string[];
+  warnings: RowError[];
 }
 
 export async function importEmployees(
@@ -30,7 +31,7 @@ export async function importEmployees(
     const session = await requirePermission("employee:import");
     const mode = formData.get("mode") === "import" ? "import" : "preview";
     const file = formData.get("file");
-    if (!(file instanceof File) || file.size === 0) throw new UserError("Choisissez un fichier .csv ou .xlsx.");
+    if (!(file instanceof File) || file.size === 0) throw new UserError("Choisissez un fichier .csv, .xlsx ou .pdf.");
     if (file.size > MAX_BYTES) throw new UserError("Fichier trop volumineux (2 Mo maximum).");
 
     let parsed;
@@ -48,7 +49,7 @@ export async function importEmployees(
         (e) => e.matricule,
       ),
     );
-    const { valid, errors } = validateRows(parsed.rows, existing);
+    const { valid, errors, warnings } = validateRows(parsed.rows, existing);
 
     const needsSalary = valid.some((v) => v.data.salaire_base);
     if (needsSalary && mode === "import") await requirePermission("employee:salary");
@@ -60,6 +61,7 @@ export async function importEmployees(
       created: 0,
       errors,
       unknownHeaders: parsed.unknownHeaders,
+      warnings,
     };
 
     if (mode === "preview" || errors.length > 0) {
@@ -105,6 +107,8 @@ export async function importEmployees(
               firstName: data.prenoms,
               gender: data.sexe ?? null,
               birthDate: data.date_naissance ? fromIsoDate(data.date_naissance) : null,
+              birthPlace: data.lieu_naissance ?? null,
+              childrenCount: data.nombre_enfants,
               maritalStatus: data.situation_familiale,
               taxParts: data.parts,
               email: data.email ?? null,

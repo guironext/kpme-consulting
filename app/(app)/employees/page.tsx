@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Download, Search, Trash2, Upload, Users } from "lucide-react";
+import { Download, Pencil, Search, Trash2, Upload, Users } from "lucide-react";
 import { NewEmployeeButton } from "@/components/employees/new-employee-modal";
 import {
   WorkspaceCanvas,
@@ -37,7 +37,7 @@ function initials(lastName: string, firstName: string) {
 export default async function EmployeesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; status?: string }>;
+  searchParams: Promise<{ q?: string; status?: string; nouveau?: string }>;
 }) {
   const session = await requireSession();
   const has = (p: Parameters<typeof session.permissions.has>[0]) => session.permissions.has(p);
@@ -46,7 +46,8 @@ export default async function EmployeesPage({
   const canWrite = has("employee:write");
   const base = pathsFor(session.role).employees;
 
-  const { q, status } = await searchParams;
+  const { q, status, nouveau } = await searchParams;
+  const openNewEmployee = canWrite && nouveau === "1";
   const where: Prisma.EmployeeWhereInput = { organizationId: session.organizationId };
   if (teamOnly) where.managerId = session.employeeId ?? "__none__";
   if (status === "ACTIVE" || status === "SUSPENDED" || status === "LEFT") where.status = status;
@@ -77,14 +78,22 @@ export default async function EmployeesPage({
     db.employee.count({ where: { ...baseOrgWhere, status: "LEFT" } }),
   ]);
 
-  const newEmployee =
-    canWrite && formOptions ? (
-      <NewEmployeeButton
-        options={formOptions}
-        canSalary={has("employee:salary")}
-        triggerClassName="bg-white text-[#0b6b4f] shadow-lg shadow-black/15 hover:bg-[#fff7f0] hover:text-[#08523d]"
-      />
-    ) : null;
+  const canCreate = canWrite && formOptions;
+  const newEmployee = canCreate ? (
+    <NewEmployeeButton
+      options={formOptions}
+      canSalary={has("employee:salary")}
+      defaultOpen={openNewEmployee}
+      triggerClassName="bg-white text-[#0b6b4f] shadow-lg shadow-black/15 hover:bg-[#fff7f0] hover:text-[#08523d]"
+    />
+  ) : null;
+  const emptyNewEmployee = canCreate ? (
+    <NewEmployeeButton
+      options={formOptions}
+      canSalary={has("employee:salary")}
+      triggerClassName="bg-[#0b6b4f] text-white hover:bg-[#08523d]"
+    />
+  ) : null;
 
   return (
     <WorkspaceCanvas>
@@ -181,8 +190,8 @@ export default async function EmployeesPage({
           {employees.length === 0 ? (
             <EmptyState
               title="Aucun salarié"
-              description="Créez votre premier salarié ou importez votre fichier existant (CSV / Excel)."
-              action={newEmployee ?? undefined}
+              description="Créez votre premier salarié ou importez votre fichier existant (CSV, Excel ou PDF)."
+              action={emptyNewEmployee ?? undefined}
             />
           ) : (
             <TableWrap>
@@ -195,7 +204,7 @@ export default async function EmployeesPage({
                     <Th className="hidden bg-[#f7faf8] text-[#5b6b64] md:table-cell">Service</Th>
                     <Th className="hidden bg-[#f7faf8] text-[#5b6b64] sm:table-cell">Embauche</Th>
                     <Th className="bg-[#f7faf8] text-[#5b6b64]">Statut</Th>
-                    {canWrite ? <Th className="w-16 bg-[#f7faf8] text-right text-[#5b6b64]">Action</Th> : null}
+                    {canWrite ? <Th className="w-24 bg-[#f7faf8] text-right text-[#5b6b64]">Action</Th> : null}
                   </tr>
                 </thead>
                 <tbody>
@@ -238,18 +247,26 @@ export default async function EmployeesPage({
                       </Td>
                       {canWrite ? (
                         <Td className="border-[#eef1ef] text-right">
-                          <ActionButton
-                            action={deleteEmployee.bind(null, e.id)}
-                            variant="ghost"
-                            size="icon"
-                            confirm={`Supprimer ${e.lastName} ${e.firstName} ? Cette action est définitive.`}
-                            className="inline-flex justify-end"
-                          >
-                            <Trash2 className="size-4 text-destructive" aria-hidden />
-                            <span className="sr-only">
-                              Supprimer {e.lastName} {e.firstName}
-                            </span>
-                          </ActionButton>
+                          <div className="inline-flex items-center justify-end gap-0.5">
+                            <Link
+                              href={employeeSubpath(session.role, `${e.id}/edit`)}
+                              className={buttonVariants({ variant: "ghost", size: "icon" })}
+                              aria-label={`Modifier ${e.lastName} ${e.firstName}`}
+                            >
+                              <Pencil className="size-4 text-[#0b6b4f]" aria-hidden />
+                            </Link>
+                            <ActionButton
+                              action={deleteEmployee.bind(null, e.id)}
+                              variant="ghost"
+                              size="icon"
+                              confirm={`Supprimer ${e.lastName} ${e.firstName} ? Cette action est définitive.`}
+                            >
+                              <Trash2 className="size-4 text-destructive" aria-hidden />
+                              <span className="sr-only">
+                                Supprimer {e.lastName} {e.firstName}
+                              </span>
+                            </ActionButton>
+                          </div>
                         </Td>
                       ) : null}
                     </Tr>

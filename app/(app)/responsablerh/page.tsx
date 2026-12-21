@@ -16,7 +16,7 @@ export const metadata = { title: "Espace Responsable RH" };
 
 const SHORTCUTS: Array<{ href: string; icon: LucideIcon; title: string; text: string }> = [
   { href: "/employees", icon: Users, title: "Salariés", text: "Fiches, contrats, avenants et dossiers." },
-  { href: "/employees/new", icon: UserPlus, title: "Nouveau salarié", text: "Créer une fiche du personnel." },
+  { href: "/employees?nouveau=1", icon: UserPlus, title: "Nouveau salarié", text: "Créer une fiche du personnel." },
   { href: "/employees/import", icon: Upload, title: "Import", text: "Reprise CSV / Excel des salariés." },
 ];
 
@@ -63,7 +63,7 @@ async function Content() {
               title="Aucun salarié actif"
               description="Créez une fiche ou importez votre effectif pour démarrer."
               action={
-                <Link href="/employees/new" className={buttonVariants()}>
+                <Link href="/employees?nouveau=1" className={buttonVariants()}>
                   Ajouter un salarié
                 </Link>
               }

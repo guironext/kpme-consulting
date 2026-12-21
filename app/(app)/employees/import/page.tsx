@@ -19,7 +19,7 @@ export default async function ImportPage() {
     <>
       <PageHeader
         title="Importer des salariés"
-        description="Reprise de données depuis un fichier CSV ou Excel (.xlsx). L'import est tout ou rien : une seule erreur bloque tout, avec le détail ligne par ligne."
+        description="Reprise de données depuis un fichier CSV, Excel (.xlsx) ou PDF. Un PDF peut présenter les colonnes sur plusieurs pages, une ligne par salarié. L'import est tout ou rien : une seule erreur bloque tout, avec le détail ligne par ligne."
         actions={
           <a href="/api/employees/template" className={buttonVariants({ variant: "outline" })}>
             <Download className="size-4" aria-hidden /> Modèle CSV
@@ -34,7 +34,7 @@ export default async function ImportPage() {
       </Card>
 
       <Card className="mt-6">
-        <CardHeader title="Colonnes attendues" description="L'ordre n'a pas d'importance ; accents et majuscules sont ignorés. Dates : AAAA-MM-JJ ou JJ/MM/AAAA." />
+        <CardHeader title="Colonnes attendues" description="Pour un CSV ou un Excel, l'ordre n'a pas d'importance ; accents et majuscules sont ignorés. Un PDF peut reprendre ces informations page par page. Dates : AAAA-MM-JJ, JJ/MM/AAAA, ou M/J/AAAA lorsque le jour dépasse 12." />
         <TableWrap>
           <Table>
             <thead><tr><Th>Colonne</Th><Th>Obligatoire</Th><Th>Exemple</Th></tr></thead>

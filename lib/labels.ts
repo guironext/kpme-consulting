@@ -166,17 +166,17 @@ const TAX_OR_CONTRIBUTION_SECTIONS = new Set([
   "EMPLOYER_TAX",
 ]);
 
+/**
+ * Bulletin line that belongs under the "Non imposable" rubrique.
+ * Prefer the company plan item (code), then the plan label, then the same
+ * label/code rules used on the payroll-items page.
+ */
 /** Show a non-imposable bulletin line only when its amount is greater than zero. */
 export function nonImposableLineVisible(amount: string | number | null | undefined): boolean {
   const value = Number(amount ?? 0);
   return Number.isFinite(value) && value > 0;
 }
 
-/**
- * Bulletin line that belongs under the "Non imposable" rubrique.
- * Prefer the company plan item (code), then the plan label, then the same
- * label/code rules used on the payroll-items page.
- */
 export function isNonImposablePayslipLine(
   line: { code: string; label: string; section?: string },
   planItems: ReadonlyArray<PayrollPlanItemRef>,

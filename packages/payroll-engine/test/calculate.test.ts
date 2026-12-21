@@ -117,8 +117,9 @@ describe("calculate – family reduction and CMU dependants", () => {
     expect(amount(result, "4010")).toBe("155520");
     expect(amount(result, "4011")).toBe("-22000");
     expect(result.totals.its.toString()).toBe("133520");
-    expect(amount(result, "3040")).toBe("2500");
-    expect(result.totals.netPay.toString()).toBe("857200");
+    expect(amount(result, "3040")).toBe("1500"); // 500 + 2 × 500
+    expect(amount(result, "3041")).toBe("1500"); // 500 + 2 × 500
+    expect(result.totals.netPay.toString()).toBe("858200");
   });
 
   it("omits ITS and RCF when ITS is not greater than RCF", () => {

@@ -26,6 +26,7 @@ import {
   removeDependent,
   removeRecurring,
   updateContract,
+  updateEmployeeLeaveDates,
 } from "../actions";
 
 /** Auth + DB reads: Instant Navigations would flag every hop under the shell. */
@@ -151,11 +152,40 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
               <Row label="Embauche">{formatDate(employee.hireDate)}</Row>
               <Row label="Ancienneté depuis">{formatDate(employee.seniorityDate ?? employee.hireDate)}</Row>
               <Row label="Sortie">{formatDate(employee.exitDate)}</Row>
+              {canWrite ? null : (
+                <>
+                  <Row label="Date de début de congé">{formatDate(employee.leaveStartDate)}</Row>
+                  <Row label="Date de retour de congé">{formatDate(employee.leaveReturnDate)}</Row>
+                </>
+              )}
               <Row label="Poste">{employee.position?.title ?? "—"}</Row>
               <Row label="Service">{employee.department?.name ?? "—"}</Row>
               <Row label="Établissement">{employee.establishment?.name ?? "—"}</Row>
               <Row label="Responsable">{employee.manager ? `${employee.manager.lastName} ${employee.manager.firstName}` : "—"}</Row>
             </dl>
+            {canWrite ? (
+              <ActionForm action={updateEmployeeLeaveDates.bind(null, employee.id)} className="mt-4 grid gap-3">
+                <Field label="Date de début de congé" name="leaveStartDate">
+                  <Input
+                    id="leaveStartDate"
+                    name="leaveStartDate"
+                    type="date"
+                    defaultValue={employee.leaveStartDate ? toIsoDate(employee.leaveStartDate) : ""}
+                  />
+                </Field>
+                <Field label="Date de retour de congé" name="leaveReturnDate">
+                  <Input
+                    id="leaveReturnDate"
+                    name="leaveReturnDate"
+                    type="date"
+                    defaultValue={employee.leaveReturnDate ? toIsoDate(employee.leaveReturnDate) : ""}
+                  />
+                </Field>
+                <div>
+                  <SubmitButton size="sm">Enregistrer les dates de congé</SubmitButton>
+                </div>
+              </ActionForm>
+            ) : null}
           </CardBody>
         </Card>
 
@@ -460,7 +490,7 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
 
       {/* Dependants ---------------------------------------------------------- */}
       <Card className="mt-6">
-        <CardHeader title="Personnes à charge" description="Les ayants droit couverts par la CMU majorent la cotisation salariale." />
+        <CardHeader title="Personnes à charge" description="Chaque ayant droit couvert par la CMU majore la part salariale et la part patronale." />
         {employee.dependents.length === 0 ? (
           <p className="px-5 py-4 text-sm text-muted-foreground">Aucune personne à charge.</p>
         ) : (

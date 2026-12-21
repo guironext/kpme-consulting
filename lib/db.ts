@@ -8,7 +8,7 @@ import { PrismaClient } from "@/generated/prisma/client";
  * PrismaClient singleton would otherwise keep serving from an old data model.
  * Also bump after connection-pool behaviour changes so `next dev` drops the old Pool.
  */
-const PRISMA_SCHEMA_VERSION = 11;
+const PRISMA_SCHEMA_VERSION = 12;
 
 const globalForPrisma = globalThis as unknown as {
   prisma?: PrismaClient;

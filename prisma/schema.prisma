@@ -366,6 +366,10 @@ model Employee {
   /// Overrides hireDate for the seniority bonus (reprise d'ancienneté).
   seniorityDate   DateTime?      @db.Date
   exitDate        DateTime?      @db.Date
+  /// Date de début du congé en cours ou du dernier congé saisi sur la fiche.
+  leaveStartDate  DateTime?      @db.Date
+  /// Date de retour de congé saisie sur la fiche.
+  leaveReturnDate DateTime?      @db.Date
   status          EmployeeStatus @default(ACTIVE)
   establishmentId String?
   departmentId    String?

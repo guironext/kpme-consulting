@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Briefcase,
   CalendarDays,
@@ -62,14 +62,30 @@ export function NewEmployeeButton({
   options,
   canSalary,
   triggerClassName,
+  defaultOpen = false,
 }: {
   options: EmployeeFormOptions;
   canSalary: boolean;
   triggerClassName?: string;
+  defaultOpen?: boolean;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<TabId>("etat-civil");
+
+  useEffect(() => {
+    if (defaultOpen) setOpen(true);
+  }, [defaultOpen]);
+
+  function close() {
+    setOpen(false);
+    if (!defaultOpen) return;
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("nouveau")) return;
+    url.searchParams.delete("nouveau");
+    const next = `${url.pathname}${url.search}${url.hash}`;
+    router.replace(next);
+  }
 
   return (
     <>
@@ -87,7 +103,7 @@ export function NewEmployeeButton({
 
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={close}
         title="Nouveau salarié"
         description="Fiche salarié — renseignez les onglets puis enregistrez."
         className="max-w-4xl"
@@ -98,7 +114,7 @@ export function NewEmployeeButton({
           className="flex min-h-0 flex-1 flex-col"
           onSuccess={() => {
             window.setTimeout(() => {
-              setOpen(false);
+              close();
               router.refresh();
             }, 500);
           }}
@@ -203,6 +219,12 @@ export function NewEmployeeButton({
               </Field>
               <Field label="Reprise d'ancienneté" name="seniorityDate" hint="Laisser vide = date d'embauche.">
                 <Input id="seniorityDate" name="seniorityDate" type="date" className={fieldControl} />
+              </Field>
+              <Field label="Date de début de congé" name="leaveStartDate">
+                <Input id="leaveStartDate" name="leaveStartDate" type="date" className={fieldControl} />
+              </Field>
+              <Field label="Date de retour de congé" name="leaveReturnDate">
+                <Input id="leaveReturnDate" name="leaveReturnDate" type="date" className={fieldControl} />
               </Field>
               <Field label="N° CNPS" name="cnpsNumber">
                 <Input id="cnpsNumber" name="cnpsNumber" className={fieldControl} />

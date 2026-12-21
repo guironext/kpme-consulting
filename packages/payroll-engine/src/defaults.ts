@@ -42,7 +42,8 @@ export const DEFAULT_LEGAL_RULES: DefaultRuleDef[] = [
 
   { code: RULE_CODES.CMU_EMPLOYEE_AMOUNT, label: "CMU – part salariale (salarié)", value: "500", unit: "AMOUNT", group: "CMU" },
   { code: RULE_CODES.CMU_EMPLOYER_AMOUNT, label: "CMU – part patronale", value: "500", unit: "AMOUNT", group: "CMU" },
-  { code: RULE_CODES.CMU_PER_BENEFICIARY_AMOUNT, label: "CMU – par ayant droit couvert (à la charge du salarié)", value: "1000", unit: "AMOUNT", group: "CMU" },
+  { code: RULE_CODES.CMU_PER_BENEFICIARY_AMOUNT, label: "CMU – part ayant droit couvert à la charge de l'employeur", value: "500", unit: "AMOUNT", group: "CMU" },
+  { code: RULE_CODES.CMU_PER_BENEFICIARY_EMPLOYEE_AMOUNT, label: "CMU – part ayant droit couvert à la charge de l'employé", value: "500", unit: "AMOUNT", group: "CMU" },
 
   { code: RULE_CODES.ITS_ABATEMENT_RATE, label: "ITS – abattement sur le brut imposable", value: "0.2", unit: "RATE", group: "ITS" },
   { code: RULE_CODES.ITS_DEDUCT_EMPLOYEE_PENSION, label: "ITS – déduire la retraite salariale de l'assiette (1 = oui)", value: "0", unit: "FLAG", group: "ITS" },

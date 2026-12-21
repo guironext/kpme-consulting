@@ -53,10 +53,8 @@ export function employeePath(role: RoleName, ...segments: string[]): string {
 /** Map a legacy employee subpath (`new`, `import`, `:id`, `:id/edit`) for the role. */
 export function employeeSubpath(role: RoleName, subpath: string): string {
   const base = pathsFor(role).employees;
-  if (role === "PAYROLL_MANAGER") {
-    if (subpath === "new") return `${base}/nouveau`;
-    return `${base}/${subpath}`;
-  }
+  if (subpath === "new") return `${base}?nouveau=1`;
+  if (role === "PAYROLL_MANAGER") return `${base}/${subpath}`;
   return `${base}/${subpath}`;
 }
 

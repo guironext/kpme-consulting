@@ -42,6 +42,8 @@ export default async function EditEmployeePage({ params }: { params: Promise<{ i
           hireDate: toIsoDate(employee.hireDate),
           seniorityDate: employee.seniorityDate ? toIsoDate(employee.seniorityDate) : undefined,
           exitDate: employee.exitDate ? toIsoDate(employee.exitDate) : undefined,
+          leaveStartDate: employee.leaveStartDate ? toIsoDate(employee.leaveStartDate) : undefined,
+          leaveReturnDate: employee.leaveReturnDate ? toIsoDate(employee.leaveReturnDate) : undefined,
         }}
       />
     </>

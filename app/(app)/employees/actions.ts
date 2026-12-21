@@ -53,6 +53,8 @@ const employeeSchema = z.object({
   hireDate: isoDate,
   seniorityDate: optionalIsoDate,
   exitDate: optionalIsoDate,
+  leaveStartDate: optionalIsoDate,
+  leaveReturnDate: optionalIsoDate,
   status: z.enum(["ACTIVE", "SUSPENDED", "LEFT"]).default("ACTIVE"),
   establishmentId: z.string().optional(),
   departmentId: z.string().optional(),
@@ -95,6 +97,12 @@ async function assertOwned(
   if (counts.some((c) => c === 0)) throw new UserError("Référence invalide.");
 }
 
+function assertLeaveDates(start: string | undefined, end: string | undefined) {
+  if (start && end && end < start) {
+    throw new UserError("La date de retour de congé doit être postérieure ou égale à la date de début de congé.");
+  }
+}
+
 function employeeData(input: z.infer<typeof employeeSchema>) {
   return {
     matricule: input.matricule,
@@ -116,6 +124,8 @@ function employeeData(input: z.infer<typeof employeeSchema>) {
     hireDate: fromIsoDate(input.hireDate),
     seniorityDate: input.seniorityDate ? fromIsoDate(input.seniorityDate) : null,
     exitDate: input.exitDate ? fromIsoDate(input.exitDate) : null,
+    leaveStartDate: input.leaveStartDate ? fromIsoDate(input.leaveStartDate) : null,
+    leaveReturnDate: input.leaveReturnDate ? fromIsoDate(input.leaveReturnDate) : null,
     status: input.status,
     establishmentId: input.establishmentId ?? null,
     departmentId: input.departmentId ?? null,
@@ -157,6 +167,7 @@ export async function createEmployee(_prev: ActionState, formData: FormData): Pr
     role = session.role;
     const raw = formObject(formData);
     const input = employeeSchema.parse(raw);
+    assertLeaveDates(input.leaveStartDate, input.leaveReturnDate);
     await assertOwned(session.organizationId, input);
     const leaveAccrued = optionalDays.parse(raw.leaveAccrued);
     const leaveTaken = optionalDays.parse(raw.leaveTaken) ?? 0;
@@ -269,6 +280,7 @@ export async function updateEmployee(
     const session = await requirePermission("employee:write");
     role = session.role;
     const input = employeeSchema.parse(formObject(formData));
+    assertLeaveDates(input.leaveStartDate, input.leaveReturnDate);
     await assertOwned(session.organizationId, input);
     if (input.managerId === employeeId) throw new UserError("Un salarié ne peut pas être son propre manager.");
 
@@ -304,6 +316,54 @@ export async function updateEmployee(
   if (result?.ok && role) {
     for (const p of employeeCachePaths(employeeId)) revalidatePath(p);
     redirect(`${pathsFor(role).employees}/${employeeId}`);
+  }
+  return result;
+}
+
+const leaveDatesSchema = z.object({
+  leaveStartDate: optionalIsoDate,
+  leaveReturnDate: optionalIsoDate,
+});
+
+/** Saves the leave dates shown in the Emploi section of every employee file. */
+export async function updateEmployeeLeaveDates(
+  employeeId: string,
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const result = await runAction(async () => {
+    const session = await requirePermission("employee:write");
+    const input = leaveDatesSchema.parse(formObject(formData));
+    assertLeaveDates(input.leaveStartDate, input.leaveReturnDate);
+    const employee = await db.employee.findFirst({
+      where: { id: employeeId, organizationId: session.organizationId },
+      select: { id: true, firstName: true, lastName: true, matricule: true, leaveStartDate: true, leaveReturnDate: true },
+    });
+    if (!employee) throw new UserError("Salarié introuvable.");
+    const leaveStartDate = input.leaveStartDate ? fromIsoDate(input.leaveStartDate) : null;
+    const leaveReturnDate = input.leaveReturnDate ? fromIsoDate(input.leaveReturnDate) : null;
+    await db.$transaction(async (tx) => {
+      await tx.employee.update({
+        where: { id: employee.id },
+        data: { leaveStartDate, leaveReturnDate },
+      });
+      await audit(
+        session,
+        {
+          action: "employee.leave-dates",
+          entity: "Employee",
+          entityId: employee.id,
+          summary: `Dates de congé mises à jour pour ${employee.lastName} ${employee.firstName} (${employee.matricule}).`,
+          before: { leaveStartDate: employee.leaveStartDate, leaveReturnDate: employee.leaveReturnDate },
+          after: { leaveStartDate, leaveReturnDate },
+        },
+        tx,
+      );
+    });
+    return { message: "Dates de congé enregistrées." };
+  });
+  if (result?.ok) {
+    for (const path of employeeCachePaths(employeeId)) revalidatePath(path);
   }
   return result;
 }

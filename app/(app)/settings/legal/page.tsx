@@ -32,6 +32,8 @@ export default async function LegalPage() {
   const today = new Date();
   const { ensureNationalContributionRule } = await import("@/lib/payroll/national-contribution");
   await ensureNationalContributionRule(orgId);
+  const { ensureCmuRules } = await import("@/lib/payroll/cmu");
+  await ensureCmuRules(orgId);
 
   const [rules, brackets, reductions] = await Promise.all([
     db.legalRule.findMany({ where: { organizationId: orgId }, orderBy: [{ group: "asc" }, { code: "asc" }, { effectiveFrom: "desc" }] }),
@@ -46,6 +48,16 @@ export default async function LegalPage() {
   for (const [code, versions] of byCode) {
     const g = versions[0]!.group;
     groups.set(g, [...(groups.get(g) ?? []), { code, versions }]);
+  }
+  const cmuOrder = [
+    "CMU_EMPLOYEE_AMOUNT",
+    "CMU_EMPLOYER_AMOUNT",
+    "CMU_PER_BENEFICIARY_AMOUNT",
+    "CMU_PER_BENEFICIARY_EMPLOYEE_AMOUNT",
+  ];
+  const cmuEntries = groups.get("CMU");
+  if (cmuEntries) {
+    cmuEntries.sort((a, b) => cmuOrder.indexOf(a.code) - cmuOrder.indexOf(b.code));
   }
 
   const setsByDate = <T extends { effectiveFrom: Date }>(rows: T[]) => {

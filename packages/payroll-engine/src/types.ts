@@ -56,8 +56,10 @@ export interface PayrollRules {
   cmu: {
     employeeAmount: Dec;
     employerAmount: Dec;
-    /** Extra monthly amount per covered dependant (borne by the employee). */
-    perBeneficiaryAmount: Dec;
+    /** Employer share per covered dependant. */
+    beneficiaryEmployerAmount: Dec;
+    /** Employee share per covered dependant. */
+    beneficiaryEmployeeAmount: Dec;
   };
   its: {
     /** Abatement applied to the taxable gross before the scale (fraction). */
@@ -128,7 +130,7 @@ export interface PayrollContext {
     taxParts: DecimalInput;
     /** Date used for the seniority bonus. */
     seniorityDate: IsoDate;
-    /** Dependants covered by the CMU (borne by the employee). */
+    /** Dependants covered by the CMU. Each one adds the employee and employer shares. */
     cmuBeneficiaries?: number;
   };
   contract: {

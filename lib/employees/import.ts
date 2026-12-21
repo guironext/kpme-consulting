@@ -11,7 +11,9 @@ export const IMPORT_COLUMNS = [
   { key: "prenoms", label: "prenoms", required: true, example: "Aya" },
   { key: "sexe", label: "sexe", required: false, example: "F" },
   { key: "date_naissance", label: "date_naissance", required: false, example: "1990-05-14" },
+  { key: "lieu_naissance", label: "lieu_naissance", required: false, example: "Abidjan" },
   { key: "situation_familiale", label: "situation_familiale", required: false, example: "MARIE" },
+  { key: "nombre_enfants", label: "nombre_enfants", required: false, example: "2" },
   { key: "parts", label: "parts", required: false, example: "2.5" },
   { key: "email", label: "email", required: false, example: "aya@exemple.ci" },
   { key: "telephone", label: "telephone", required: false, example: "0102030405" },
@@ -36,6 +38,9 @@ const HEADER_ALIASES: Record<string, ColumnKey> = {
   sexe: "sexe",
   datenaissance: "date_naissance",
   naissance: "date_naissance",
+  lieunaissance: "lieu_naissance",
+  nombreenfants: "nombre_enfants",
+  enfants: "nombre_enfants",
   situationfamiliale: "situation_familiale",
   situation: "situation_familiale",
   parts: "parts",
@@ -96,8 +101,11 @@ export async function readImportFile(buffer: Buffer, filename: string): Promise<
     const firstLine = text.split(/\r?\n/, 1)[0] ?? "";
     const delimiter = (firstLine.match(/;/g)?.length ?? 0) > (firstLine.match(/,/g)?.length ?? 0) ? ";" : ",";
     await workbook.csv.read(Readable.from([text]), { parserOptions: { delimiter } });
+  } else if (lower.endsWith(".pdf")) {
+    const { readEmployeePdf } = await import("@/lib/employees/pdf-import");
+    return readEmployeePdf(buffer);
   } else {
-    throw new Error("Format non supporté : utilisez un fichier .csv ou .xlsx.");
+    throw new Error("Format non supporté : utilisez un fichier .csv, .xlsx ou .pdf.");
   }
 
   const sheet = workbook.worksheets[0];
@@ -124,12 +132,22 @@ export async function readImportFile(buffer: Buffer, filename: string): Promise<
   return { rows, unknownHeaders };
 }
 
-/** Accepts `YYYY-MM-DD` or `DD/MM/YYYY`. */
+/** Accepts `YYYY-MM-DD`, `DD/MM/YYYY`, or `M/D/YYYY` when the day is above 12. */
 function normalizeDate(value: string | undefined): string | undefined {
   if (!value) return undefined;
-  const fr = value.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
-  if (fr) return `${fr[3]}-${fr[2]!.padStart(2, "0")}-${fr[1]!.padStart(2, "0")}`;
-  return value.slice(0, 10);
+  const parts = value.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
+  if (!parts) return value.slice(0, 10);
+  const first = Number(parts[1]);
+  const second = Number(parts[2]);
+  const monthFirst = first <= 12 && second > 12;
+  const day = monthFirst ? second : first;
+  const month = monthFirst ? first : second;
+  return `${parts[3]}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function normalizeEmail(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  return value.replace(/@([a-z0-9-]+),([a-z]{2,})$/i, "@$1.$2");
 }
 
 const MARITAL: Record<string, "SINGLE" | "MARRIED" | "DIVORCED" | "WIDOWED"> = {
@@ -154,6 +172,12 @@ const rowSchema = z.object({
     .transform((s) => (s ? s.trim().toUpperCase().charAt(0) : undefined))
     .pipe(z.enum(["M", "F"]).optional()),
   date_naissance: isoDate.optional(),
+  lieu_naissance: z.string().max(120).optional(),
+  nombre_enfants: z
+    .string()
+    .optional()
+    .transform((s) => (s ? Number(s) : 0))
+    .pipe(z.number().int().min(0).max(20)),
   situation_familiale: z
     .string()
     .optional()
@@ -199,6 +223,7 @@ export interface RowError {
 export function validateRows(rows: RawRow[], existingMatricules: Set<string>) {
   const valid: Array<{ line: number; data: ValidEmployeeRow }> = [];
   const errors: RowError[] = [];
+  const warnings: RowError[] = [];
   const seen = new Map<string, number>();
 
   for (const { line, values } of rows) {
@@ -209,6 +234,11 @@ export function validateRows(rows: RawRow[], existingMatricules: Set<string>) {
     cleaned.date_embauche = normalizeDate(cleaned.date_embauche);
     cleaned.date_debut_contrat = normalizeDate(cleaned.date_debut_contrat);
     cleaned.date_fin_contrat = normalizeDate(cleaned.date_fin_contrat);
+    const email = normalizeEmail(cleaned.email);
+    if (cleaned.email && email && email !== cleaned.email) {
+      warnings.push({ line, message: `e-mail corrigé : ${cleaned.email} → ${email}.` });
+    }
+    cleaned.email = email;
 
     const parsed = rowSchema.safeParse(cleaned);
     if (!parsed.success) {
@@ -232,11 +262,17 @@ export function validateRows(rows: RawRow[], existingMatricules: Set<string>) {
       continue;
     }
     if (data.type_contrat === "CDD" && !data.date_fin_contrat) {
-      errors.push({ line, message: "date_fin_contrat requise pour un CDD." });
+      warnings.push({ line, message: `CDD de ${data.matricule} sans date de fin.` });
+    }
+    if (data.salaire_base && Number(data.salaire_base) < 75_000) {
+      errors.push({
+        line,
+        message: `salaire de base ${data.salaire_base} inférieur au SMIG (75 000). Corrigez le montant avant d'importer.`,
+      });
       continue;
     }
     seen.set(data.matricule, line);
     valid.push({ line, data });
   }
-  return { valid, errors };
+  return { valid, errors, warnings };
 }

@@ -38,6 +38,8 @@ export function periodBounds(year: number, month: number) {
 export async function loadRules(organizationId: string, asOf: string): Promise<PayrollRules> {
   const { ensureNationalContributionRule } = await import("@/lib/payroll/national-contribution");
   await ensureNationalContributionRule(organizationId);
+  const { ensureCmuRules } = await import("@/lib/payroll/cmu");
+  await ensureCmuRules(organizationId);
   const [rules, brackets, reductions] = await Promise.all([
     db.legalRule.findMany({ where: { organizationId } }),
     db.incomeTaxBracket.findMany({ where: { organizationId } }),

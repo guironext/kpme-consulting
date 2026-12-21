@@ -20,7 +20,7 @@ export function ImportForm({ action }: { action: ImportAction }) {
         <Input
           type="file"
           name="file"
-          accept=".csv,.xlsx"
+          accept=".csv,.xlsx,.pdf,application/pdf"
           required
           className="max-w-sm py-1.5"
           aria-label="Fichier à importer"
@@ -57,6 +57,16 @@ export function ImportForm({ action }: { action: ImportAction }) {
             {report.total} ligne(s) lues, {report.valid} valide(s).
             {report.unknownHeaders.length > 0 ? ` Colonnes ignorées : ${report.unknownHeaders.join(", ")}.` : ""}
           </Notice>
+          {report.warnings.length > 0 ? (
+            <ul className="max-h-72 overflow-auto rounded-md border border-border text-sm">
+              {report.warnings.slice(0, 200).map((warning, index) => (
+                <li key={`w-${index}`} className="flex gap-3 border-b border-border px-3 py-2 last:border-0">
+                  <span className="w-16 shrink-0 font-mono text-xs text-muted-foreground">ligne {warning.line}</span>
+                  <span>{warning.message}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           {report.errors.length > 0 ? (
             <ul className="max-h-72 overflow-auto rounded-md border border-border text-sm">
               {report.errors.slice(0, 200).map((e, i) => (

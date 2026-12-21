@@ -283,7 +283,7 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
 
   const beneficiaries = context.employee.cmuBeneficiaries ?? 0;
   const cmuEmployee = round(
-    rules.cmu.employeeAmount.plus(rules.cmu.perBeneficiaryAmount.mul(beneficiaries)),
+    rules.cmu.employeeAmount.plus(rules.cmu.beneficiaryEmployeeAmount.mul(beneficiaries)),
   );
   lines.push({
     code: lineCodes.CMU_EMPLOYEE,
@@ -414,7 +414,8 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
     section: "EMPLOYER_CONTRIBUTION",
     base: null,
     rate: null,
-    amount: round(rules.cmu.employerAmount),
+    amount: round(rules.cmu.employerAmount.plus(rules.cmu.beneficiaryEmployerAmount.mul(beneficiaries))),
+    note: beneficiaries > 0 ? `dont ${beneficiaries} ayant(s) droit` : undefined,
     sortOrder: 304,
   });
   const taxBase = taxableGross;

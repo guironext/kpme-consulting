@@ -36,6 +36,8 @@ export interface EmployeeFormValues {
   hireDate?: string;
   seniorityDate?: string;
   exitDate?: string;
+  leaveStartDate?: string;
+  leaveReturnDate?: string;
   status?: string;
   establishmentId?: string | null;
   departmentId?: string | null;
@@ -163,6 +165,12 @@ export function EmployeeForm({
           </Field>
           <Field label="Reprise d'ancienneté (date)" name="seniorityDate" hint="Laisser vide = date d'embauche.">
             <Input id="seniorityDate" name="seniorityDate" type="date" defaultValue={v.seniorityDate} />
+          </Field>
+          <Field label="Date de début de congé" name="leaveStartDate">
+            <Input id="leaveStartDate" name="leaveStartDate" type="date" defaultValue={v.leaveStartDate} />
+          </Field>
+          <Field label="Date de retour de congé" name="leaveReturnDate">
+            <Input id="leaveReturnDate" name="leaveReturnDate" type="date" defaultValue={v.leaveReturnDate} />
           </Field>
           {mode === "edit" ? (
             <>
