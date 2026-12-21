@@ -12,10 +12,12 @@ import {
   ensurePayslipItsAbatement,
 } from "@/lib/payroll/its-abatement";
 import { applySharedCmuAmountsToOrganization, ensureCmuRules, ensurePayslipCmu } from "@/lib/payroll/cmu";
+import { ensurePayslipRecurringLines } from "@/lib/payroll/recurring-lines";
 
 const rolledOut = new Set<string>();
 const totalsAligned = new Set<string>();
 let allOrganizationsRollout: Promise<void> | null = null;
+let rolloutRetryAt = 0;
 
 async function ensurePaidLeaveType(organizationId: string): Promise<void> {
   const existing = await db.leaveType.findFirst({
@@ -45,7 +47,8 @@ async function ensurePaidLeaveType(organizationId: string): Promise<void> {
 /**
  * Apply the shared payroll updates to one company: ASCII plan, statutory
  * rubriques, CN rate, paid-leave accrual, and every existing bulletin,
- * including non-imposable lines, which print only when the amount is greater than 0.
+ * including non-imposable lines, which print only when the amount is greater than 0,
+ * and the employee's recurring elements on every normal bulletin.
  */
 export async function ensurePayrollRollout(organizationId: string): Promise<void> {
   if (!rolledOut.has(organizationId)) {
@@ -59,9 +62,10 @@ export async function ensurePayrollRollout(organizationId: string): Promise<void
 
     const payslips = await db.payslip.findMany({
       where: { organizationId },
-      select: { id: true },
+      select: { id: true, type: true },
     });
     for (const payslip of payslips) {
+      if (payslip.type === "NORMAL") await ensurePayslipRecurringLines(organizationId, payslip.id);
       await ensurePayslipNonImposableLines(organizationId, payslip.id);
       await ensurePayslipExceptionalLines(organizationId, payslip.id);
       await ensurePayslipNationalContribution(organizationId, payslip.id);
@@ -80,6 +84,9 @@ export async function ensurePayrollRollout(organizationId: string): Promise<void
 /** Apply the same updates to every company, including those with no signed-in account. */
 export async function ensurePayrollRolloutForAllOrganizations(): Promise<void> {
   if (!allOrganizationsRollout) {
+    // A dropped Neon connection used to relaunch the full scan on every request
+    // and exhaust the pool. Wait before trying the same scan again.
+    if (Date.now() < rolloutRetryAt) return;
     allOrganizationsRollout = (async () => {
       const organizations = await db.organization.findMany({ select: { id: true } });
       for (const organization of organizations) {
@@ -91,6 +98,7 @@ export async function ensurePayrollRolloutForAllOrganizations(): Promise<void> {
       }
     })().catch((error) => {
       allOrganizationsRollout = null;
+      rolloutRetryAt = Date.now() + 60_000;
       throw error;
     });
   }

@@ -6,12 +6,16 @@ import { z } from "zod";
 import { Prisma } from "@/generated/prisma/client";
 import { runAction, type ActionState } from "@/lib/actions";
 import { audit } from "@/lib/audit";
-import { employeeCachePaths, pathsFor } from "@/lib/auth/app-paths";
+import { employeeCachePaths, pathsFor, payrollCachePaths } from "@/lib/auth/app-paths";
 import { requirePermission } from "@/lib/auth/session";
 import { encryptField } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { UserError } from "@/lib/errors";
 import { fromIsoDate } from "@/lib/format";
+import {
+  ensureEmployeeNormalPayslipRecurringLines,
+  removeRecurringLinesFromEmployeePayslips,
+} from "@/lib/payroll/recurring-lines";
 import {
   formObject,
   isoDate,
@@ -851,7 +855,10 @@ export async function addRecurring(
     };
   });
   if (result?.ok) {
+    const session = await requirePermission("employee:write");
+    await ensureEmployeeNormalPayslipRecurringLines(session.organizationId, employeeId);
     for (const p of employeeCachePaths(employeeId)) revalidatePath(p);
+    for (const p of payrollCachePaths()) revalidatePath(p);
     revalidatePath("/settings/payroll-items");
     revalidatePath("/gestionnaire/parametres/payroll-items");
   }
@@ -880,5 +887,12 @@ export async function removeRecurring(employeeId: string, recurringId: string): 
       tx,
     );
   });
+  await removeRecurringLinesFromEmployeePayslips(
+    session.organizationId,
+    employeeId,
+    { id: row.item.id, code: row.item.code, label: row.item.label },
+    { amount: row.amount, quantity: row.quantity, rate: row.rate },
+  );
   for (const p of employeeCachePaths(employeeId)) revalidatePath(p);
+  for (const p of payrollCachePaths()) revalidatePath(p);
 }

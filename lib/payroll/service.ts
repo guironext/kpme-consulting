@@ -25,6 +25,21 @@ import { ensurePayslipNonImposableLines, ensurePeriodNonImposableLines } from ".
 
 type SessionLike = Pick<AppSession, "organizationId" | "userId" | "displayName">;
 
+/** Active rubriques, plus any inactive rubrique still referenced by a recurring element or a monthly variable. */
+async function payrollItemsForCalculation(
+  organizationId: string,
+  activeRows: Awaited<ReturnType<typeof db.payrollItem.findMany>>,
+  referencedIds: string[],
+) {
+  const known = new Set(activeRows.map((item) => item.id));
+  const missing = [...new Set(referencedIds)].filter((id) => !known.has(id));
+  if (missing.length === 0) return activeRows;
+  const extra = await db.payrollItem.findMany({
+    where: { organizationId, id: { in: missing } },
+  });
+  return [...activeRows, ...extra];
+}
+
 export function periodBounds(year: number, month: number) {
   const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
   const mm = String(month).padStart(2, "0");
@@ -102,7 +117,7 @@ export async function calculatePeriod(
   await applySharedCmuAmountsToOrganization(orgId);
   await alignItsAbatementAcrossOrganizations();
 
-  const [rules, organization, itemRows, contracts, activeEmployees, recurring, variables, previous] =
+  const [rules, organization, activeItemRows, contracts, activeEmployees, recurring, variables, previous] =
     await Promise.all([
       loadRules(orgId, end),
       db.organization.findUniqueOrThrow({ where: { id: orgId } }),
@@ -153,6 +168,11 @@ export async function calculatePeriod(
         select: { employeeId: true, netPay: true },
       }),
     ]);
+
+  const itemRows = await payrollItemsForCalculation(orgId, activeItemRows, [
+    ...recurring.map((row) => row.itemId),
+    ...variables.map((row) => row.itemId),
+  ]);
 
   const items: PayrollItemDef[] = itemRows.map((i) => ({
     code: i.code,
@@ -398,6 +418,8 @@ export async function calculatePeriod(
 
   await ensurePeriodNonImposableLines(orgId, periodId);
   const periodSlips = await db.payslip.findMany({ where: { organizationId: orgId, periodId }, select: { id: true } });
+  const { ensurePayslipRecurringLines } = await import("@/lib/payroll/recurring-lines");
+  for (const slip of periodSlips) await ensurePayslipRecurringLines(orgId, slip.id);
   const { ensurePayslipExceptionalLines } = await import("@/lib/payroll/exceptional-lines");
   for (const slip of periodSlips) await ensurePayslipExceptionalLines(orgId, slip.id);
   const { ensurePeriodNationalContribution } = await import("@/lib/payroll/national-contribution");
@@ -470,7 +492,7 @@ export async function calculateEmployeePayslip(
   await applySharedCmuAmountsToOrganization(orgId);
   await alignItsAbatementAcrossOrganizations();
 
-  const [rules, organization, itemRows, contract, recurring, variables, previous] = await Promise.all([
+  const [rules, organization, activeItemRows, contract, recurring, variables, previous] = await Promise.all([
     loadRules(orgId, end),
     db.organization.findUniqueOrThrow({ where: { id: orgId } }),
     db.payrollItem.findMany({ where: { organizationId: orgId, active: true } }),
@@ -520,6 +542,11 @@ export async function calculateEmployeePayslip(
   if (!contract) {
     throw new UserError("Aucun contrat actif pour ce salarié sur la période.");
   }
+
+  const itemRows = await payrollItemsForCalculation(orgId, activeItemRows, [
+    ...recurring.map((row) => row.itemId),
+    ...variables.map((row) => row.itemId),
+  ]);
 
   const items: PayrollItemDef[] = itemRows.map((i) => ({
     code: i.code,
@@ -761,6 +788,8 @@ export async function calculateEmployeePayslip(
   }, INTERACTIVE_TX);
 
   await ensurePayslipNonImposableLines(orgId, payslipId);
+  const { ensurePayslipRecurringLines } = await import("@/lib/payroll/recurring-lines");
+  await ensurePayslipRecurringLines(orgId, payslipId);
   const { ensurePayslipExceptionalLines } = await import("@/lib/payroll/exceptional-lines");
   await ensurePayslipExceptionalLines(orgId, payslipId);
   const { ensurePayslipNationalContribution } = await import("@/lib/payroll/national-contribution");

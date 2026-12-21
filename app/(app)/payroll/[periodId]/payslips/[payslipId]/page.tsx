@@ -34,6 +34,7 @@ import {
   NON_IMPOSABLE_READY,
 } from "@/lib/payroll/non-imposable-lines";
 import { ensurePayslipExceptionalLines } from "@/lib/payroll/exceptional-lines";
+import { ensurePayslipRecurringLines } from "@/lib/payroll/recurring-lines";
 import { recomputePayslipTotals } from "@/lib/payroll/payslip-totals";
 import { loadRules, periodBounds } from "@/lib/payroll/service";
 
@@ -60,11 +61,12 @@ export default async function PayslipPage({
   if (!payslip) notFound();
 
   // Show the company non-imposable rubriques on the bulletin before the gestionnaire edits it.
+  const seededRecurring = await ensurePayslipRecurringLines(session.organizationId, payslip.id);
   const seededNonImposable = await ensurePayslipNonImposableLines(session.organizationId, payslip.id);
   const seededExceptional = await ensurePayslipExceptionalLines(session.organizationId, payslip.id);
   const seededCn = await ensurePayslipNationalContribution(session.organizationId, payslip.id);
   const seededIts = await ensurePayslipItsAbatement(session.organizationId, payslip.id);
-  if (seededNonImposable || seededExceptional || seededCn || seededIts) {
+  if (seededRecurring || seededNonImposable || seededExceptional || seededCn || seededIts) {
     const seeded = await db.payslip.findFirst({
       where: { id: payslipId, periodId, organizationId: session.organizationId },
       include: { lines: { orderBy: { sortOrder: "asc" } }, period: true },
@@ -111,6 +113,14 @@ export default async function PayslipPage({
       include: { lines: { orderBy: { sortOrder: "asc" } }, period: true },
     });
     if (refreshed) payslip = refreshed;
+    // A BASE formula with an empty base would otherwise put a recurring amount back to 0.
+    if (await ensurePayslipRecurringLines(session.organizationId, payslip.id)) {
+      const restored = await db.payslip.findFirst({
+        where: { id: payslipId, periodId, organizationId: session.organizationId },
+        include: { lines: { orderBy: { sortOrder: "asc" } }, period: true },
+      });
+      if (restored) payslip = restored;
+    }
   }
 
   // Non-imposable gains stay on the bulletin and on the net à payer, outside the brut.

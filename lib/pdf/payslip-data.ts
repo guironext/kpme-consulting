@@ -9,6 +9,7 @@ import { loadLeaveCounterBook } from "@/lib/payroll/leave-counters";
 import { ensurePayslipNationalContribution } from "@/lib/payroll/national-contribution";
 import { ensurePayslipItsAbatement } from "@/lib/payroll/its-abatement";
 import { ensurePayslipNonImposableLines } from "@/lib/payroll/non-imposable-lines";
+import { ensurePayslipRecurringLines } from "@/lib/payroll/recurring-lines";
 import { recomputePayslipTotals } from "@/lib/payroll/payslip-totals";
 import { periodBounds } from "@/lib/payroll/service";
 import type { PayslipPdfData } from "./payslip-document";
@@ -45,6 +46,7 @@ export async function loadPayslipsForPdf(where: Prisma.PayslipWhereInput, organi
 
   let seeded = false;
   for (const payslip of payslips) {
+    if (await ensurePayslipRecurringLines(organizationId, payslip.id)) seeded = true;
     if (await ensurePayslipNonImposableLines(organizationId, payslip.id)) seeded = true;
     if (await ensurePayslipExceptionalLines(organizationId, payslip.id)) seeded = true;
     if (await ensurePayslipNationalContribution(organizationId, payslip.id)) seeded = true;

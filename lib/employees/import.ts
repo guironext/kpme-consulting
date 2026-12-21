@@ -264,13 +264,6 @@ export function validateRows(rows: RawRow[], existingMatricules: Set<string>) {
     if (data.type_contrat === "CDD" && !data.date_fin_contrat) {
       warnings.push({ line, message: `CDD de ${data.matricule} sans date de fin.` });
     }
-    if (data.salaire_base && Number(data.salaire_base) < 75_000) {
-      errors.push({
-        line,
-        message: `salaire de base ${data.salaire_base} inférieur au SMIG (75 000). Corrigez le montant avant d'importer.`,
-      });
-      continue;
-    }
     seen.set(data.matricule, line);
     valid.push({ line, data });
   }
