@@ -185,7 +185,6 @@ export function payslipLineShownOnBulletin(
   payslipType: string,
 ): boolean {
   if (line.manual || line.rubrique) return true;
-  if (payslipType === "EMPLOYER" && isBaseSalaryPayslipLine(line)) return false;
   return (
     exceptionalLineVisibleOnPayslip(line, payslipType) &&
     !(payslipType === "CONGES" && isCongesReplacedPayslipLine(line))

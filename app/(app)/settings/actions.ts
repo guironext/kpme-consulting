@@ -360,6 +360,8 @@ export async function createItem(_prev: ActionState, formData: FormData): Promis
     const session = await requirePermission("settings:write");
     const input = itemSchema.parse(formObject(formData));
     const data = itemData(input);
+    const { assertHourlyBaseSalaryNotRestored } = await import("@/lib/payroll/hourly-base");
+    assertHourlyBaseSalaryNotRestored({ code: input.code, label: input.label });
     try {
       await db.$transaction(async (tx) => {
         const created = await tx.payrollItem.create({
@@ -413,6 +415,8 @@ export async function updateItemCode(
       where: { id: itemId, organizationId: session.organizationId },
     });
     if (!before) throw new UserError("Rubrique introuvable.");
+    const { assertHourlyBaseSalaryNotRestored } = await import("@/lib/payroll/hourly-base");
+    assertHourlyBaseSalaryNotRestored({ code, label: before.label });
     if (before.code.toUpperCase() === code) return { message: "Code inchangé." };
 
     const clash = await db.payrollItem.findFirst({
@@ -489,6 +493,8 @@ export async function updateItemLabel(
       where: { id: itemId, organizationId: session.organizationId },
     });
     if (!before) throw new UserError("Rubrique introuvable.");
+    const { assertHourlyBaseSalaryNotRestored } = await import("@/lib/payroll/hourly-base");
+    assertHourlyBaseSalaryNotRestored({ code: before.code, label });
     if (before.label === label) return { message: "Libellé inchangé." };
 
     await db.$transaction(async (tx) => {
@@ -537,6 +543,8 @@ export async function updateItem(itemId: string, _prev: ActionState, formData: F
       where: { id: itemId, organizationId: session.organizationId },
     });
     if (!before) throw new UserError("Rubrique introuvable.");
+    const { assertHourlyBaseSalaryNotRestored } = await import("@/lib/payroll/hourly-base");
+    assertHourlyBaseSalaryNotRestored({ code: input.code, label: input.label });
 
     const codeChanged = before.code.toUpperCase() !== input.code;
     if (codeChanged) {

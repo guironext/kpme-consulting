@@ -37,7 +37,7 @@ import {
   NON_IMPOSABLE_READY,
 } from "@/lib/payroll/non-imposable-lines";
 import { ensurePayslipExceptionalLines } from "@/lib/payroll/exceptional-lines";
-import { ensurePayslipHourlyBaseLine } from "@/lib/payroll/hourly-base";
+import { removePayslipHourlyBaseSalaryLine } from "@/lib/payroll/hourly-base";
 import { ensurePayslipRecurringLines } from "@/lib/payroll/recurring-lines";
 import { recomputePayslipTotals } from "@/lib/payroll/payslip-totals";
 import { loadRules, periodBounds } from "@/lib/payroll/service";
@@ -69,7 +69,7 @@ async function renderPayslipPage(params: Promise<{ periodId: string; payslipId: 
   if (!payslip) notFound();
 
   // Show the company non-imposable rubriques on the bulletin before the gestionnaire edits it.
-  const seededHourly = await ensurePayslipHourlyBaseLine(session.organizationId, payslip.id);
+  const seededHourly = await removePayslipHourlyBaseSalaryLine(session.organizationId, payslip.id);
   const seededRecurring = await ensurePayslipRecurringLines(session.organizationId, payslip.id);
   const seededNonImposable = await ensurePayslipNonImposableLines(session.organizationId, payslip.id);
   const seededExceptional = await ensurePayslipExceptionalLines(session.organizationId, payslip.id);
@@ -125,7 +125,7 @@ async function renderPayslipPage(params: Promise<{ periodId: string; payslipId: 
     });
     if (refreshed) payslip = refreshed;
     // A BASE formula with an empty base would otherwise put a recurring amount back to 0.
-    if (await ensurePayslipHourlyBaseLine(session.organizationId, payslip.id)) {
+    if (await removePayslipHourlyBaseSalaryLine(session.organizationId, payslip.id)) {
       const hourly = await db.payslip.findFirst({
         where: { id: payslipId, periodId, organizationId: session.organizationId },
         include: { lines: { orderBy: { sortOrder: "asc" } }, period: true },
@@ -201,10 +201,8 @@ async function renderPayslipPage(params: Promise<{ periodId: string; payslipId: 
     payslip.type === "CONGES" || payslip.lines.some((line) => isExceptionalLine(line));
   const visibleLines = payslip.lines.filter((line) => payslipLineShownOnBulletin(line, payslip.type));
   const salaryLine =
-    payslip.type === "EMPLOYER"
-      ? payslip.lines.find((line) => line.section === "EARNING" && isHourlyBaseSalaryLine(line))
-      : (payslip.lines.find((line) => line.section === "EARNING" && isBaseSalaryPayslipLine(line)) ??
-        payslip.lines.find((line) => line.section === "EARNING" && isHourlyBaseSalaryLine(line)));
+    payslip.lines.find((line) => line.section === "EARNING" && isBaseSalaryPayslipLine(line)) ??
+    payslip.lines.find((line) => line.section === "EARNING" && isHourlyBaseSalaryLine(line));
 
   // Keep hidden lines in the editor payload so saving an added line cannot delete them.
   const editLines = payslip.lines.map((l) => ({

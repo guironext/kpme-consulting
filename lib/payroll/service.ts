@@ -14,7 +14,7 @@ import { audit } from "@/lib/audit";
 import { UserError } from "@/lib/errors";
 import { db, INTERACTIVE_TX } from "@/lib/db";
 import { periodLabel, toIsoDate } from "@/lib/format";
-import { exceptionalLineVisibleOnPayslip } from "@/lib/labels";
+import { exceptionalLineVisibleOnPayslip, isBaseSalaryPayslipLine } from "@/lib/labels";
 import { checkPayslip, type ControlAlert } from "./controls";
 import {
   applyFormulasToLines,
@@ -103,8 +103,8 @@ export async function calculatePeriod(
   const orgId = session.organizationId;
   const { ensureAsciiPayrollItemCodes } = await import("@/lib/payroll/ascii-item-codes");
   await ensureAsciiPayrollItemCodes(orgId);
-  const { ensureHourlyBaseSalaryItem } = await import("@/lib/payroll/hourly-base");
-  await ensureHourlyBaseSalaryItem(orgId);
+  const { removeHourlyBaseSalaryItem } = await import("@/lib/payroll/hourly-base");
+  await removeHourlyBaseSalaryItem(orgId);
 
   const period = await db.payrollPeriod.findFirst({ where: { id: periodId, organizationId: orgId } });
   if (!period) throw new UserError("Période introuvable.");
@@ -420,8 +420,8 @@ export async function calculatePeriod(
 
   await ensurePeriodNonImposableLines(orgId, periodId);
   const periodSlips = await db.payslip.findMany({ where: { organizationId: orgId, periodId }, select: { id: true } });
-  const { ensurePayslipHourlyBaseLine } = await import("@/lib/payroll/hourly-base");
-  for (const slip of periodSlips) await ensurePayslipHourlyBaseLine(orgId, slip.id);
+  const { removePayslipHourlyBaseSalaryLine } = await import("@/lib/payroll/hourly-base");
+  for (const slip of periodSlips) await removePayslipHourlyBaseSalaryLine(orgId, slip.id);
   const { ensurePayslipRecurringLines } = await import("@/lib/payroll/recurring-lines");
   for (const slip of periodSlips) await ensurePayslipRecurringLines(orgId, slip.id);
   const { ensurePayslipExceptionalLines } = await import("@/lib/payroll/exceptional-lines");
@@ -469,8 +469,8 @@ export async function calculateEmployeePayslip(
   const orgId = session.organizationId;
   const { ensureAsciiPayrollItemCodes } = await import("@/lib/payroll/ascii-item-codes");
   await ensureAsciiPayrollItemCodes(orgId);
-  const { ensureHourlyBaseSalaryItem } = await import("@/lib/payroll/hourly-base");
-  await ensureHourlyBaseSalaryItem(orgId);
+  const { removeHourlyBaseSalaryItem } = await import("@/lib/payroll/hourly-base");
+  await removeHourlyBaseSalaryItem(orgId);
   const period = await db.payrollPeriod.findFirst({ where: { id: periodId, organizationId: orgId } });
   if (!period) throw new UserError("Période introuvable.");
   if (period.status === "CLOSED") {
@@ -648,14 +648,19 @@ export async function calculateEmployeePayslip(
     })),
     formulasByCode,
   );
-  const hourlyItem = await ensureHourlyBaseSalaryItem(orgId);
+  const salaryItem =
+    itemRows.find((item) => item.code === "1000") ??
+    itemRows.find((item) => isBaseSalaryPayslipLine(item)) ?? {
+      code: "1000",
+      label: "Salaire catégoriel",
+    };
   const { employerBulletinLines } = await import("@/lib/payroll/employer-bulletin");
   const enrichedLines =
     payslipType === "EMPLOYER"
       ? employerBulletinLines(
           calculatedLines,
           context.contract.monthlyHours == null ? null : String(context.contract.monthlyHours),
-          hourlyItem,
+          { code: salaryItem.code, label: salaryItem.label },
         )
       : calculatedLines;
   const lineTotals = totalsFromLines(enrichedLines, itemRows, payslipType);
@@ -807,8 +812,8 @@ export async function calculateEmployeePayslip(
   }, INTERACTIVE_TX);
 
   await ensurePayslipNonImposableLines(orgId, payslipId);
-  const { ensurePayslipHourlyBaseLine } = await import("@/lib/payroll/hourly-base");
-  await ensurePayslipHourlyBaseLine(orgId, payslipId);
+  const { removePayslipHourlyBaseSalaryLine } = await import("@/lib/payroll/hourly-base");
+  await removePayslipHourlyBaseSalaryLine(orgId, payslipId);
   const { ensurePayslipRecurringLines } = await import("@/lib/payroll/recurring-lines");
   await ensurePayslipRecurringLines(orgId, payslipId);
   const { ensurePayslipExceptionalLines } = await import("@/lib/payroll/exceptional-lines");

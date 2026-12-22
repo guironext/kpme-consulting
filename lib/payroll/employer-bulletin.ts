@@ -41,13 +41,13 @@ export function employerSalaryColumnsSwapped(line: {
 }
 
 /**
- * Bulletin Employer pays the hourly base salary.
+ * Bulletin Employer pays the company salary rubrique.
  * Base = hourly rate, Taux = hours worked, amount = Base × Taux.
  */
 export function employerBulletinLines<T extends EmployerLine>(
   lines: T[],
   monthlyHours: string | null | undefined,
-  hourlyItem: { code: string; label: string },
+  salaryItem: { code: string; label: string },
 ): T[] {
   const hourly = lines.find((line) => line.section === "EARNING" && isHourlyBaseSalaryLine(line));
   const salary = lines.find((line) => line.section === "EARNING" && isBaseSalaryPayslipLine(line));
@@ -55,19 +55,19 @@ export function employerBulletinLines<T extends EmployerLine>(
     (line) =>
       !(line.section === "EARNING" && (isHourlyBaseSalaryLine(line) || isBaseSalaryPayslipLine(line))),
   );
-  const source = hourly ?? salary;
+  const source = salary ?? hourly;
   if (!source) return rest;
 
-  const engineHours = hourly?.base?.trim() || monthlyHours;
+  const engineHours = hourly?.base?.trim() || salary?.rate?.trim() || monthlyHours;
   const hours = monthlyHoursOf(engineHours);
   const paidAmount = hourly?.amount ?? salary?.amount ?? source.amount;
   const parts = hourlyBaseParts(paidAmount, hours);
-  const hourlyRate = hourly?.rate?.trim() || parts.rate.toString();
-  const amount = hourly?.amount?.trim() || parts.amount.toString();
+  const hourlyRate = salary?.base?.trim() || hourly?.rate?.trim() || parts.rate.toString();
+  const amount = hourly?.amount?.trim() || salary?.amount?.trim() || parts.amount.toString();
   const paid = {
     ...source,
-    code: hourlyItem.code,
-    label: hourlyItem.label,
+    code: salaryItem.code,
+    label: salaryItem.label,
     base: hourlyRate,
     rate: hours,
     amount,

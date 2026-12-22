@@ -12,7 +12,11 @@ import {
   ensurePayslipItsAbatement,
 } from "@/lib/payroll/its-abatement";
 import { applySharedCmuAmountsToOrganization, ensureCmuRules, ensurePayslipCmu } from "@/lib/payroll/cmu";
-import { ensureHourlyBaseSalaryItem, ensurePayslipHourlyBaseLine } from "@/lib/payroll/hourly-base";
+import {
+  removeHourlyBaseSalaryForAllOrganizations,
+  removeHourlyBaseSalaryItem,
+  removePayslipHourlyBaseSalaryLine,
+} from "@/lib/payroll/hourly-base";
 import { ensurePayslipRecurringLines } from "@/lib/payroll/recurring-lines";
 
 const rolloutGlobal = globalThis as unknown as {
@@ -66,7 +70,6 @@ async function ensurePaidLeaveType(organizationId: string): Promise<void> {
 export async function ensurePayrollRollout(organizationId: string): Promise<void> {
   if (!rolledOut().has(organizationId)) {
     await ensureAsciiPayrollItemCodes(organizationId);
-    await ensureHourlyBaseSalaryItem(organizationId);
     await ensureExceptionalPayrollItems(organizationId);
     await ensureNationalContributionRule(organizationId);
     await ensureCmuRules(organizationId);
@@ -79,7 +82,6 @@ export async function ensurePayrollRollout(organizationId: string): Promise<void
       select: { id: true, type: true },
     });
     for (const payslip of payslips) {
-      await ensurePayslipHourlyBaseLine(organizationId, payslip.id);
       if (payslip.type === "NORMAL" || payslip.type === "EMPLOYER") {
         await ensurePayslipRecurringLines(organizationId, payslip.id);
       }
@@ -93,6 +95,15 @@ export async function ensurePayrollRollout(organizationId: string): Promise<void
     }
     rolledOut().add(organizationId);
   }
+  // Keep removing 1007 even when this process already finished the first rollout.
+  const payslips = await db.payslip.findMany({
+    where: { organizationId },
+    select: { id: true },
+  });
+  for (const payslip of payslips) {
+    await removePayslipHourlyBaseSalaryLine(organizationId, payslip.id);
+  }
+  await removeHourlyBaseSalaryItem(organizationId);
   // Realign brut and net once: non-imposable gains belong on the net à payer.
   if (!totalsAligned().has(organizationId)) {
     await recomputeOrganizationPayslipTotals(organizationId);
@@ -105,7 +116,10 @@ export async function ensurePayrollRolloutForAllOrganizations(): Promise<void> {
   if (!rolloutGlobal.payrollAllOrganizationsRollout) {
     // A dropped Neon connection used to relaunch the full scan on every request
     // and exhaust the pool. Wait before trying the same scan again.
-    if (Date.now() < (rolloutGlobal.payrollRolloutRetryAt ?? 0)) return;
+    if (Date.now() < (rolloutGlobal.payrollRolloutRetryAt ?? 0)) {
+      await removeHourlyBaseSalaryForAllOrganizations();
+      return;
+    }
     rolloutGlobal.payrollAllOrganizationsRollout = withDbRetry(async () => {
       const organizations = await db.organization.findMany({ select: { id: true } });
       for (const organization of organizations) {
@@ -122,6 +136,8 @@ export async function ensurePayrollRolloutForAllOrganizations(): Promise<void> {
     });
   }
   await rolloutGlobal.payrollAllOrganizationsRollout;
+  // Already-rolled-out companies still drop 1007 if an older process put it back.
+  await removeHourlyBaseSalaryForAllOrganizations();
   const organizations = await db.organization.findMany({ select: { id: true } });
   for (const organization of organizations) {
     if (!rolledOut().has(organization.id)) await ensurePayrollRollout(organization.id);

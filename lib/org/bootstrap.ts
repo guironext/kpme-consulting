@@ -5,8 +5,14 @@ import {
   DEFAULT_ITS_BRACKETS,
   DEFAULT_LEGAL_RULES,
   DEFAULT_PAYROLL_ITEMS,
+  isHourlyBaseSalaryLabel,
 } from "@nova/payroll-engine";
 import { db } from "@/lib/db";
+
+/** Rubrique 1007 « Salaire base horaire » is no longer part of any company plan. */
+function keepTemplatePayrollItem(item: { code: string; label: string }): boolean {
+  return !(item.code.trim() === "1007" && isHourlyBaseSalaryLabel(item.label));
+}
 
 export const DEFAULTS_SOURCE =
   "Valeur indicative d'initialisation — à valider par un expert paie ivoirien (CNPS / DGI / Code du travail).";
@@ -66,7 +72,7 @@ async function bootstrapFromTemplate(
   await db.$transaction([
     db.payrollItem.createMany({
       skipDuplicates: true,
-      data: items.map((i) => ({
+      data: items.filter(keepTemplatePayrollItem).map((i) => ({
         organizationId,
         code: i.code,
         label: i.label,

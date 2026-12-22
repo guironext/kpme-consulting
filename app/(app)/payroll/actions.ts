@@ -198,9 +198,6 @@ function salaryLineForRecalc<T extends { label: string; section: string }>(
   lines: T[],
   payslipType: string,
 ): T | undefined {
-  if (payslipType === "EMPLOYER") {
-    return lines.find((line) => line.section === "EARNING" && isHourlyBaseSalaryLine(line));
-  }
   return (
     lines.find((line) => line.section === "EARNING" && isBaseSalaryPayslipLine(line)) ??
     lines.find((line) => line.section === "EARNING" && isHourlyBaseSalaryLine(line))
@@ -288,10 +285,8 @@ export async function recalculatePayslipSalary(
       );
     }, INTERACTIVE_TX);
 
-    if (payslip.type !== "EMPLOYER") {
-      const { ensurePayslipHourlyBaseLine } = await import("@/lib/payroll/hourly-base");
-      await ensurePayslipHourlyBaseLine(orgId, payslip.id);
-    }
+    const { removePayslipHourlyBaseSalaryLine } = await import("@/lib/payroll/hourly-base");
+    await removePayslipHourlyBaseSalaryLine(orgId, payslip.id);
     const { refreshPayslipStatutoryAmounts } = await import("@/lib/payroll/recurring-lines");
     await refreshPayslipStatutoryAmounts(orgId, payslip.id);
     const { ensurePayslipCmu } = await import("@/lib/payroll/cmu");
@@ -737,6 +732,9 @@ export async function updatePayslipLines(
         tx,
       );
     }, INTERACTIVE_TX);
+
+    const { removePayslipHourlyBaseSalaryLine } = await import("@/lib/payroll/hourly-base");
+    await removePayslipHourlyBaseSalaryLine(orgId, payslip.id);
 
     // Keep formulas on payroll rubriques for every company of this user (numeric codes included).
     const formulaEntries = resolved

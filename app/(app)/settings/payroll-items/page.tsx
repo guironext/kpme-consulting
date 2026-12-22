@@ -12,6 +12,7 @@ import { formatFcfa } from "@/lib/format";
 import { ITEM_CALC, isExceptionalPayrollItem, isNonSoumisePayrollItem, itemTypeLabel } from "@/lib/labels";
 import { ensureAsciiPayrollItemCodes } from "@/lib/payroll/ascii-item-codes";
 import { ensureExceptionalPayrollItems } from "@/lib/payroll/exceptional-items";
+import { removeHourlyBaseSalaryItem } from "@/lib/payroll/hourly-base";
 
 /** Auth + DB reads: Instant Navigations would flag every hop under the shell. */
 export const instant = false;
@@ -23,6 +24,7 @@ export default async function PayrollItemsPage() {
   const canWrite = session.permissions.has("settings:write");
   await withDbRetry(() => ensureAsciiPayrollItemCodes(session.organizationId));
   await withDbRetry(() => ensureExceptionalPayrollItems(session.organizationId));
+  await withDbRetry(() => removeHourlyBaseSalaryItem(session.organizationId));
   const rows = await withDbRetry(() =>
     db.payrollItem.findMany({
       where: { organizationId: session.organizationId },

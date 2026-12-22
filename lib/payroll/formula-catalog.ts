@@ -83,6 +83,7 @@ export async function syncFormulasAcrossUserCompanies(
   const orgIds = memberships.map((m) => m.organizationId);
   if (orgIds.length === 0) return 0;
 
+  const { isRemovedHourlySalary } = await import("@/lib/payroll/hourly-base");
   let updated = 0;
   for (const orgId of orgIds) {
     for (const entry of cleaned) {
@@ -105,6 +106,7 @@ export async function syncFormulasAcrossUserCompanies(
 
       // Create the rubrique on this company so numeric/letter codes stay aligned.
       if (!entry.formula) continue;
+      if (isRemovedHourlySalary({ code: entry.code, label: entry.label || entry.code })) continue;
       await db.payrollItem.create({
         data: {
           organizationId: orgId,

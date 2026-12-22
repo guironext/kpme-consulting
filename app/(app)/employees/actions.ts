@@ -755,6 +755,8 @@ export async function addRecurring(
 
     if (input.mode === "new") {
       const code = input.newCode!;
+      const { assertHourlyBaseSalaryNotRestored } = await import("@/lib/payroll/hourly-base");
+      assertHourlyBaseSalaryNotRestored({ code, label: input.newLabel ?? "" });
       const existing = await db.payrollItem.findFirst({
         where: { organizationId: orgId, code: { equals: code, mode: "insensitive" } },
       });
