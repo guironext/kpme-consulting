@@ -1,7 +1,7 @@
 import "server-only";
 import { D, dec, resolvePayslipSystemCodes, roundFcfa, type Dec } from "@nova/payroll-engine";
 import { db, INTERACTIVE_TX } from "@/lib/db";
-import { exceptionalLineVisibleOnPayslip, isBaseSalaryPayslipLine } from "@/lib/labels";
+import { exceptionalLineVisibleOnPayslip, isBaseSalaryPayslipLine, isHourlyBaseSalaryLine } from "@/lib/labels";
 import { loadDefaultFormulas } from "@/lib/payroll/formula-catalog";
 import { ensurePayslipItsAbatement } from "@/lib/payroll/its-abatement";
 import { ensurePayslipNationalContribution } from "@/lib/payroll/national-contribution";
@@ -476,6 +476,7 @@ async function refreshPayslipContributions(organizationId: string, payslipId: st
   let taxableGross = new D(0);
   for (const line of payslip.lines) {
     if (line.section !== "EARNING") continue;
+    if (isHourlyBaseSalaryLine(line)) continue;
     const item = byCode.get(line.code);
     const amount = new D(line.amount.toString());
     const ceiling = item?.exemptCeiling ? new D(item.exemptCeiling.toString()) : null;

@@ -18,6 +18,7 @@ import {
 } from "@/lib/payroll/line-formula";
 import {
   isExceptionalPayrollItem,
+  isHourlyBaseSalaryLine,
   isNonImposablePayslipLine,
   isNonSoumisePayrollItem,
   nonImposableLineVisible,
@@ -121,8 +122,9 @@ function recomputeAllLines(
   source: EditablePayslipLine[],
 ): { lines: EditablePayslipLine[]; errors: Record<string, string> } {
   let working = source.map((l) => {
-    const seeded =
-      resolveLineFormula(normalizeFormula(l.formula), l.base, l.rate) ?? "";
+    const seeded = isHourlyBaseSalaryLine(l)
+      ? normalizeFormula(l.formula) || "BASE * RATE"
+      : resolveLineFormula(normalizeFormula(l.formula), l.base, l.rate) ?? "";
     return { ...l, formula: seeded };
   });
   const nextErrors: Record<string, string> = {};

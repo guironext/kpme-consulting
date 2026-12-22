@@ -12,6 +12,7 @@ import {
   ensurePayslipItsAbatement,
 } from "@/lib/payroll/its-abatement";
 import { applySharedCmuAmountsToOrganization, ensureCmuRules, ensurePayslipCmu } from "@/lib/payroll/cmu";
+import { ensureHourlyBaseSalaryItem, ensurePayslipHourlyBaseLine } from "@/lib/payroll/hourly-base";
 import { ensurePayslipRecurringLines } from "@/lib/payroll/recurring-lines";
 
 const rolledOut = new Set<string>();
@@ -53,6 +54,7 @@ async function ensurePaidLeaveType(organizationId: string): Promise<void> {
 export async function ensurePayrollRollout(organizationId: string): Promise<void> {
   if (!rolledOut.has(organizationId)) {
     await ensureAsciiPayrollItemCodes(organizationId);
+    await ensureHourlyBaseSalaryItem(organizationId);
     await ensureExceptionalPayrollItems(organizationId);
     await ensureNationalContributionRule(organizationId);
     await ensureCmuRules(organizationId);
@@ -65,6 +67,7 @@ export async function ensurePayrollRollout(organizationId: string): Promise<void
       select: { id: true, type: true },
     });
     for (const payslip of payslips) {
+      await ensurePayslipHourlyBaseLine(organizationId, payslip.id);
       if (payslip.type === "NORMAL") await ensurePayslipRecurringLines(organizationId, payslip.id);
       await ensurePayslipNonImposableLines(organizationId, payslip.id);
       await ensurePayslipExceptionalLines(organizationId, payslip.id);

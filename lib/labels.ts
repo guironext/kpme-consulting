@@ -1,4 +1,5 @@
 import type { BadgeTone } from "@/components/ui/badge";
+import { isHourlyBaseSalaryLabel } from "@nova/payroll-engine";
 
 /** French labels for enums (display only). */
 
@@ -93,6 +94,11 @@ export function isBaseSalaryPayslipLine(line: { label: string }): boolean {
   return key === "salaire de base" || key === "salaire categoriel";
 }
 
+/** Détail heures × taux, affiché sous le salaire catégoriel et hors brut. */
+export function isHourlyBaseSalaryLine(line: { label: string }): boolean {
+  return isHourlyBaseSalaryLabel(line.label);
+}
+
 /** Prime d'ancienneté : absente du bulletin de congés. */
 export function isSeniorityPayslipLine(line: { label: string }): boolean {
   const key = payrollItemLabelKey(line.label);
@@ -106,7 +112,7 @@ export function isLeaveAllowancePayslipLine(line: { label: string }): boolean {
 
 /** Lignes du bulletin normal qui ne figurent pas sur le bulletin de congés. */
 export function isCongesReplacedPayslipLine(line: { label: string }): boolean {
-  return isBaseSalaryPayslipLine(line) || isSeniorityPayslipLine(line);
+  return isBaseSalaryPayslipLine(line) || isSeniorityPayslipLine(line) || isHourlyBaseSalaryLine(line);
 }
 
 /**
@@ -181,6 +187,7 @@ export function isNonImposablePayslipLine(
   line: { code: string; label: string; section?: string },
   planItems: ReadonlyArray<PayrollPlanItemRef>,
 ): boolean {
+  if (isHourlyBaseSalaryLine(line)) return false;
   const code = line.code.trim();
   const planItem = planItems.find((item) => item.code === code);
   if (planItem) return isNonSoumisePayrollItem(planItem);

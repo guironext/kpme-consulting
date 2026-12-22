@@ -101,7 +101,8 @@ export const DEFAULT_PAYROLL_ITEMS: Array<
   PayrollItemDef & { description?: string; recurring?: boolean }
 > = [
   { code: "1000", label: "Salaire catégoriel", kind: "GAIN", calc: "AMOUNT", taxable: true, cnpsSubject: true, sortOrder: 1, description: "Repris automatiquement depuis le contrat (ligne système 1000)." },
-  { code: "1020", label: "Prime d'ancienneté", kind: "GAIN", calc: "AMOUNT", taxable: true, cnpsSubject: true, sortOrder: 2, description: "Calculée automatiquement selon l'ancienneté (ligne système 1020)." },
+  { code: "1007", label: "Salaire base horaire", kind: "GAIN", calc: "AMOUNT", taxable: true, cnpsSubject: true, sortOrder: 2, description: "Heures mensuelles multipliées par le taux horaire. Affiché sous le salaire catégoriel. Le montant reprend le salaire déjà compté dans le brut." },
+  { code: "1020", label: "Prime d'ancienneté", kind: "GAIN", calc: "AMOUNT", taxable: true, cnpsSubject: true, sortOrder: 3, description: "Calculée automatiquement selon l'ancienneté (ligne système 1020)." },
   { code: "5010", label: "Indemnité de transport", kind: "GAIN", calc: "AMOUNT", taxable: false, cnpsSubject: false, exemptCeiling: "30000", sortOrder: 30, recurring: true, description: "Rubrique non imposable : hors ITS et hors CNPS." },
   { code: "1101", label: "Indemnité de logement", kind: "GAIN", calc: "AMOUNT", taxable: true, cnpsSubject: true, sortOrder: 31, recurring: true },
   { code: "1102", label: "Prime de responsabilité", kind: "GAIN", calc: "AMOUNT", taxable: true, cnpsSubject: true, sortOrder: 32, recurring: true },

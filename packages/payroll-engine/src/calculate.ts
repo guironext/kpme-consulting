@@ -1,3 +1,4 @@
+import { hourlyBaseParts, resolveHourlyBaseItem } from "./hourly-base";
 import { resolvePayslipSystemCodes } from "./line-codes";
 import { D, dec, max, min, roundFcfa, type Dec } from "./money";
 import {
@@ -203,7 +204,7 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
         rate: pct(seniorityRate),
         amount,
         note: `${seniorityYears} an(s) d'ancienneté`,
-        sortOrder: 2,
+        sortOrder: 3,
       },
       taxablePart: amount,
       cnpsPart: amount,
@@ -266,6 +267,20 @@ export function calculate(context: PayrollContext, rules: PayrollRules): Payroll
   const inKindTotal = sum(earnings.filter((e) => e.inKind).map((e) => e.line.amount));
 
   const lines: PayslipLine[] = earnings.map((e) => e.line);
+  if (!monthlyHours.isZero()) {
+    const hourlyItem = resolveHourlyBaseItem(context.items);
+    const parts = hourlyBaseParts(baseAmount, monthlyHours);
+    lines.push({
+      code: hourlyItem.code,
+      label: hourlyItem.label,
+      section: "EARNING",
+      base: parts.hours,
+      rate: parts.rate,
+      amount: parts.amount,
+      note: `${parts.hours.toString()} h × ${parts.rate.toDecimalPlaces(2).toString()}`,
+      sortOrder: 2,
+    });
+  }
 
   // --- Employee contributions --------------------------------------------
   const c = rules.cnps;

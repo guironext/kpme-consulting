@@ -1,6 +1,7 @@
 import "server-only";
 import { D, roundFcfa, resolvePayslipSystemCodes } from "@nova/payroll-engine";
 import { db, INTERACTIVE_TX } from "@/lib/db";
+import { isHourlyBaseSalaryLine } from "@/lib/labels";
 import { toIsoDate } from "@/lib/format";
 import { loadRules } from "@/lib/payroll/service";
 import { recomputePayslipTotals } from "@/lib/payroll/payslip-totals";
@@ -181,13 +182,14 @@ export async function alignItsAbatementAcrossOrganizations(): Promise<void> {
 }
 
 function taxableGrossFromLines(
-  lines: Array<{ code: string; section: string; amount: { toString(): string } }>,
+  lines: Array<{ code: string; section: string; amount: { toString(): string }; label?: string }>,
   items: Array<{ code: string; taxable: boolean; exemptCeiling: { toString(): string } | null }>,
 ): number {
   const byCode = new Map(items.map((item) => [item.code, item]));
   let taxable = new D(0);
   for (const line of lines) {
     if (line.section !== "EARNING") continue;
+    if (line.label && isHourlyBaseSalaryLine({ label: line.label })) continue;
     const item = byCode.get(line.code);
     if (item && !item.taxable) continue;
     let amount = new D(line.amount.toString());

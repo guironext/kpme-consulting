@@ -34,6 +34,7 @@ import {
   NON_IMPOSABLE_READY,
 } from "@/lib/payroll/non-imposable-lines";
 import { ensurePayslipExceptionalLines } from "@/lib/payroll/exceptional-lines";
+import { ensurePayslipHourlyBaseLine } from "@/lib/payroll/hourly-base";
 import { ensurePayslipRecurringLines } from "@/lib/payroll/recurring-lines";
 import { recomputePayslipTotals } from "@/lib/payroll/payslip-totals";
 import { loadRules, periodBounds } from "@/lib/payroll/service";
@@ -61,12 +62,13 @@ export default async function PayslipPage({
   if (!payslip) notFound();
 
   // Show the company non-imposable rubriques on the bulletin before the gestionnaire edits it.
+  const seededHourly = await ensurePayslipHourlyBaseLine(session.organizationId, payslip.id);
   const seededRecurring = await ensurePayslipRecurringLines(session.organizationId, payslip.id);
   const seededNonImposable = await ensurePayslipNonImposableLines(session.organizationId, payslip.id);
   const seededExceptional = await ensurePayslipExceptionalLines(session.organizationId, payslip.id);
   const seededCn = await ensurePayslipNationalContribution(session.organizationId, payslip.id);
   const seededIts = await ensurePayslipItsAbatement(session.organizationId, payslip.id);
-  if (seededRecurring || seededNonImposable || seededExceptional || seededCn || seededIts) {
+  if (seededHourly || seededRecurring || seededNonImposable || seededExceptional || seededCn || seededIts) {
     const seeded = await db.payslip.findFirst({
       where: { id: payslipId, periodId, organizationId: session.organizationId },
       include: { lines: { orderBy: { sortOrder: "asc" } }, period: true },
@@ -114,6 +116,13 @@ export default async function PayslipPage({
     });
     if (refreshed) payslip = refreshed;
     // A BASE formula with an empty base would otherwise put a recurring amount back to 0.
+    if (await ensurePayslipHourlyBaseLine(session.organizationId, payslip.id)) {
+      const hourly = await db.payslip.findFirst({
+        where: { id: payslipId, periodId, organizationId: session.organizationId },
+        include: { lines: { orderBy: { sortOrder: "asc" } }, period: true },
+      });
+      if (hourly) payslip = hourly;
+    }
     if (await ensurePayslipRecurringLines(session.organizationId, payslip.id)) {
       const restored = await db.payslip.findFirst({
         where: { id: payslipId, periodId, organizationId: session.organizationId },

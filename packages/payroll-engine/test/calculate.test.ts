@@ -59,6 +59,19 @@ describe("calculate – reference case A (300 000, 3 ans, transport)", () => {
     expect(amount(result, "1020")).toBe("9000");
   });
 
+  it("shows the hourly base just after the categorical salary, outside the gross", () => {
+    const hourly = result.lines.find((line) => line.code === "1007");
+    const salaryIndex = result.lines.findIndex((line) => line.code === "1000");
+    const hourlyIndex = result.lines.findIndex((line) => line.code === "1007");
+    expect(hourly?.label).toBe("Salaire base horaire");
+    expect(hourly?.base?.toString()).toBe("173.33");
+    expect(hourly?.amount.toString()).toBe("300000");
+    expect(hourlyIndex).toBe(salaryIndex + 1);
+    expect(hourly?.amount.toString()).toBe(
+      hourly!.base!.mul(hourly!.rate!).toDecimalPlaces(0).toString(),
+    );
+  });
+
   it("computes the gross and the social/tax bases", () => {
     expect(result.totals.gross.toString()).toBe("309000"); // 300000 + 9000; transport stays off the brut
     expect(result.totals.cnpsBase.toString()).toBe("309000"); // transport excluded

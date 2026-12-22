@@ -1,6 +1,7 @@
 import "server-only";
 import { db, INTERACTIVE_TX } from "@/lib/db";
-import { isNonImposablePayslipLine, type PayrollPlanItemRef } from "@/lib/labels";
+import { HOURLY_BASE_FORMULA } from "@nova/payroll-engine";
+import { isHourlyBaseSalaryLine, isNonImposablePayslipLine, type PayrollPlanItemRef } from "@/lib/labels";
 import {
   evaluateLineFormula,
   FormulaError,
@@ -210,7 +211,9 @@ export function applyFormulasToLines<T extends LineForFormula>(
   const withFormula = lines.map((line) => {
     const code = line.code.toUpperCase();
     const fromCatalog = formulasByCode.get(code);
-    const formula = resolveLineFormula(line.formula, line.base, line.rate, fromCatalog);
+    const formula = isHourlyBaseSalaryLine({ label: line.label ?? "" })
+      ? line.formula?.trim() || HOURLY_BASE_FORMULA
+      : resolveLineFormula(line.formula, line.base, line.rate, fromCatalog);
     return { ...line, formula, code: line.code };
   });
 
@@ -285,8 +288,9 @@ export function totalsFromLines(
       .filter((line) => line.section === section && predicate(line))
       .reduce((acc, line) => acc + Number(line.amount), 0);
   const nonImposable = (line: TotalLine) => lineIsNonImposable(line, planItems);
-  const gross = sum("EARNING", (line) => !nonImposable(line));
-  const nonImposablePay = sum("EARNING", nonImposable);
+  const informational = (line: TotalLine) => Boolean(line.label && isHourlyBaseSalaryLine({ label: line.label }));
+  const gross = sum("EARNING", (line) => !nonImposable(line) && !informational(line));
+  const nonImposablePay = sum("EARNING", (line) => nonImposable(line) && !informational(line));
   const employeeContributions = sum("EMPLOYEE_CONTRIBUTION");
   const its = sum("TAX");
   const deductions = sum("DEDUCTION");
