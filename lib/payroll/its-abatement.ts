@@ -1,8 +1,9 @@
 import "server-only";
 import { D, roundFcfa, resolvePayslipSystemCodes } from "@nova/payroll-engine";
 import { db, INTERACTIVE_TX } from "@/lib/db";
-import { isHourlyBaseSalaryLine } from "@/lib/labels";
+import { hourlyLineExcludedFromStatutoryBase } from "@/lib/labels";
 import { toIsoDate } from "@/lib/format";
+import { allowClosedPayslipWrite } from "@/lib/payroll/closed-writes";
 import { loadRules } from "@/lib/payroll/service";
 import { recomputePayslipTotals } from "@/lib/payroll/payslip-totals";
 
@@ -12,18 +13,6 @@ const RULE_LABEL = "ITS – abattement sur le brut imposable";
 function periodEnd(year: number, month: number): string {
   const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
   return `${year}-${String(month).padStart(2, "0")}-${String(last).padStart(2, "0")}`;
-}
-
-async function withClosedPayslipWrites<T>(needed: boolean, fn: () => Promise<T>): Promise<T> {
-  if (!needed) return fn();
-  await db.$executeRawUnsafe(`ALTER TABLE "Payslip" DISABLE TRIGGER "Payslip_closed_lock"`);
-  await db.$executeRawUnsafe(`ALTER TABLE "PayslipLine" DISABLE TRIGGER "PayslipLine_closed_lock"`);
-  try {
-    return await fn();
-  } finally {
-    await db.$executeRawUnsafe(`ALTER TABLE "PayslipLine" ENABLE TRIGGER "PayslipLine_closed_lock"`);
-    await db.$executeRawUnsafe(`ALTER TABLE "Payslip" ENABLE TRIGGER "Payslip_closed_lock"`);
-  }
 }
 
 async function existingOrganizationIds(exceptId?: string): Promise<string[]> {
@@ -177,6 +166,7 @@ export async function alignItsAbatementAcrossOrganizations(): Promise<void> {
     });
     for (const payslip of payslips) {
       await ensurePayslipItsAbatement(organization.id, payslip.id);
+      await new Promise((resolve) => setTimeout(resolve, 25));
     }
   }
 }
@@ -184,12 +174,13 @@ export async function alignItsAbatementAcrossOrganizations(): Promise<void> {
 function taxableGrossFromLines(
   lines: Array<{ code: string; section: string; amount: { toString(): string }; label?: string }>,
   items: Array<{ code: string; taxable: boolean; exemptCeiling: { toString(): string } | null }>,
+  payslipType?: string | null,
 ): number {
   const byCode = new Map(items.map((item) => [item.code, item]));
   let taxable = new D(0);
   for (const line of lines) {
     if (line.section !== "EARNING") continue;
-    if (line.label && isHourlyBaseSalaryLine({ label: line.label })) continue;
+    if (line.label && hourlyLineExcludedFromStatutoryBase({ label: line.label }, payslipType)) continue;
     const item = byCode.get(line.code);
     if (item && !item.taxable) continue;
     let amount = new D(line.amount.toString());
@@ -232,8 +223,8 @@ export async function ensurePayslipItsAbatement(
   const codes = resolvePayslipSystemCodes(items);
 
   let changed = false;
-  await withClosedPayslipWrites(payslip.period.status === "CLOSED", async () => {
-    await db.$transaction(async (tx) => {
+  await db.$transaction(async (tx) => {
+      await allowClosedPayslipWrite(tx, payslip.period.status === "CLOSED");
       await tx.$queryRaw`
         SELECT id FROM "Payslip"
         WHERE id = ${payslipId} AND "organizationId" = ${organizationId}
@@ -245,7 +236,7 @@ export async function ensurePayslipItsAbatement(
       });
       if (!fresh) return;
 
-      const taxableGross = taxableGrossFromLines(fresh.lines, items);
+      const taxableGross = taxableGrossFromLines(fresh.lines, items, fresh.type);
       let itsBase = roundFcfa(new D(taxableGross).mul(new D(1).minus(rules.its.abatementRate)));
       if (rules.its.deductEmployeePension) {
         const pension = fresh.lines
@@ -376,7 +367,6 @@ export async function ensurePayslipItsAbatement(
         changed = true;
       }
     }, INTERACTIVE_TX);
-  });
 
   if (changed) await recomputePayslipTotals(organizationId, payslipId);
   return changed;

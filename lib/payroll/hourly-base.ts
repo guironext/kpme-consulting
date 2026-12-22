@@ -6,33 +6,12 @@ import {
   hourlyBaseParts,
   resolveHourlyBaseItem,
 } from "@nova/payroll-engine";
-import { db } from "@/lib/db";
+import { db, INTERACTIVE_TX } from "@/lib/db";
 import { isBaseSalaryPayslipLine, isHourlyBaseSalaryLine } from "@/lib/labels";
+import { allowClosedPayslipWrite, withClosedPayslipWriteTx } from "@/lib/payroll/closed-writes";
+import { employerBulletinLines, employerSalaryColumnsSwapped } from "@/lib/payroll/employer-bulletin";
 
 const ensuredItems = new Map<string, { code: string; label: string }>();
-
-async function withClosedPayslipWrites<T>(needed: boolean, fn: () => Promise<T>): Promise<T> {
-  if (!needed) return fn();
-  const disable = async () => {
-    await db.$executeRawUnsafe(`ALTER TABLE "Payslip" DISABLE TRIGGER "Payslip_closed_lock"`);
-    await db.$executeRawUnsafe(`ALTER TABLE "PayslipLine" DISABLE TRIGGER "PayslipLine_closed_lock"`);
-  };
-  await disable();
-  try {
-    try {
-      return await fn();
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (!message.includes("Payroll period is closed")) throw error;
-      // Another request can re-enable the lock between the disable and the write.
-      await disable();
-      return await fn();
-    }
-  } finally {
-    await db.$executeRawUnsafe(`ALTER TABLE "PayslipLine" ENABLE TRIGGER "PayslipLine_closed_lock"`);
-    await db.$executeRawUnsafe(`ALTER TABLE "Payslip" ENABLE TRIGGER "Payslip_closed_lock"`);
-  }
-}
 
 function monthlyHoursOf(calcInput: unknown): string {
   if (!calcInput || typeof calcInput !== "object") return DEFAULT_MONTHLY_HOURS;
@@ -105,6 +84,7 @@ export async function ensurePayslipHourlyBaseLine(
     where: { id: payslipId, organizationId },
     select: {
       id: true,
+      type: true,
       calcInput: true,
       period: { select: { status: true } },
       lines: {
@@ -119,11 +99,16 @@ export async function ensurePayslipHourlyBaseLine(
           formula: true,
           note: true,
           sortOrder: true,
+          manual: true,
         },
       },
     },
   });
   if (!payslip) return false;
+
+  if (payslip.type === "EMPLOYER") {
+    return ensureEmployerHourlySalaryLine(organizationId, payslipId, payslip, item);
+  }
 
   const salary = payslip.lines.find(
     (line) => line.section === "EARNING" && isBaseSalaryPayslipLine(line),
@@ -155,8 +140,8 @@ export async function ensurePayslipHourlyBaseLine(
     !collision;
   if (alreadyShown) return false;
 
-  await withClosedPayslipWrites(payslip.period.status === "CLOSED", async () => {
-    await db.$transaction(async (tx) => {
+  await db.$transaction(async (tx) => {
+      await allowClosedPayslipWrite(tx, payslip.period.status === "CLOSED");
       await tx.$queryRaw`
         SELECT id FROM "Payslip"
         WHERE id = ${payslipId} AND "organizationId" = ${organizationId}
@@ -208,9 +193,187 @@ export async function ensurePayslipHourlyBaseLine(
           data: { organizationId, payslipId, ...data },
         });
       }
+    }, INTERACTIVE_TX);
+  return true;
+}
+
+function contractSalaryOf(calcInput: unknown): string | null {
+  if (!calcInput || typeof calcInput !== "object") return null;
+  const raw = (calcInput as { contract?: { baseSalary?: unknown } }).contract?.baseSalary;
+  if (raw === null || raw === undefined || String(raw).trim() === "") return null;
+  const salary = new D(String(raw));
+  if (!salary.isFinite() || salary.isNegative()) return null;
+  return salary.toString();
+}
+
+/**
+ * Bulletin Employer: Salaire base horaire is the paid salary.
+ * Leave hours, rate and amount as edited; only restore the line if it is missing
+ * and drop a leftover salaire de base.
+ */
+async function ensureEmployerHourlySalaryLine(
+  organizationId: string,
+  payslipId: string,
+  payslip: {
+    calcInput: unknown;
+    period: { status: string };
+    lines: Array<{
+      id: string;
+      code: string;
+      label: string;
+      section: string;
+      base: { toString(): string } | null;
+      rate: { toString(): string } | null;
+      amount: { toString(): string };
+      formula: string | null;
+      note: string | null;
+      sortOrder: number;
+      manual: boolean;
+    }>;
+  },
+  item: { code: string; label: string },
+): Promise<boolean> {
+  const hourlyLines = payslip.lines.filter((line) => isHourlyBaseSalaryLine(line));
+  const leftoverBase = payslip.lines.filter(
+    (line) => line.section === "EARNING" && isBaseSalaryPayslipLine(line) && !line.manual,
+  );
+  const keep = hourlyLines[0];
+  const extras = hourlyLines.slice(1);
+  const formulaMissing = Boolean(keep) && !(keep.formula?.trim());
+  const labelMissing = Boolean(keep) && (keep.code !== item.code || keep.label !== item.label);
+  const columnsSwapped = Boolean(
+    keep &&
+      employerSalaryColumnsSwapped({
+        base: keep.base?.toString() ?? null,
+        rate: keep.rate?.toString() ?? null,
+        note: keep.note,
+      }),
+  );
+  const hoursForCheck = columnsSwapped ? keep?.base?.toString() : keep?.rate?.toString();
+  const rateForCheck = columnsSwapped ? keep?.rate?.toString() : keep?.base?.toString();
+  const rateDrift = Boolean(
+    keep &&
+      hoursForCheck &&
+      rateForCheck &&
+      !new D(hoursForCheck).mul(rateForCheck).toDecimalPlaces(0).equals(new D(keep.amount.toString()).toDecimalPlaces(0)),
+  );
+  if (
+    keep &&
+    extras.length === 0 &&
+    leftoverBase.length === 0 &&
+    !formulaMissing &&
+    !labelMissing &&
+    !columnsSwapped &&
+    !rateDrift
+  ) {
+    return false;
+  }
+
+  const salaryAmount = keep?.amount.toString() ?? contractSalaryOf(payslip.calcInput);
+  if (!keep && !salaryAmount) {
+    if (leftoverBase.length === 0) return false;
+    return dropEmployerBaseLines(organizationId, payslipId, payslip, leftoverBase);
+  }
+
+  await db.$transaction(async (tx) => {
+      await allowClosedPayslipWrite(tx, payslip.period.status === "CLOSED");
+      await tx.$queryRaw`
+        SELECT id FROM "Payslip"
+        WHERE id = ${payslipId} AND "organizationId" = ${organizationId}
+        FOR UPDATE
+      `;
+      for (const line of leftoverBase) {
+        await tx.payslipLine.delete({ where: { id: line.id } });
+      }
+      for (const extra of extras) {
+        await tx.payslipLine.delete({ where: { id: extra.id } });
+      }
+      if (keep) {
+        const swapped = employerSalaryColumnsSwapped({
+          base: keep.base?.toString() ?? null,
+          rate: keep.rate?.toString() ?? null,
+          note: keep.note,
+        });
+        const hours = swapped ? keep.base?.toString() ?? null : keep.rate?.toString() ?? null;
+        const storedRate = swapped ? keep.rate?.toString() ?? null : keep.base?.toString() ?? null;
+        const preciseRate =
+          hours && keep.amount
+            ? hourlyBaseParts(keep.amount.toString(), hours).rate.toString()
+            : storedRate;
+        const rateDrift =
+          Boolean(hours && storedRate && preciseRate) &&
+          !new D(hours!).mul(storedRate!).toDecimalPlaces(0).equals(new D(keep.amount.toString()).toDecimalPlaces(0));
+        await tx.payslipLine.update({
+          where: { id: keep.id },
+          data: {
+            code: item.code,
+            label: item.label,
+            formula: keep.formula?.trim() || HOURLY_BASE_FORMULA,
+            ...(swapped || rateDrift
+              ? {
+                  base: preciseRate ?? storedRate,
+                  rate: hours,
+                  note:
+                    hours && (preciseRate || storedRate)
+                      ? `${hours} h × ${Number(preciseRate ?? storedRate).toFixed(2)}`
+                      : keep.note,
+                }
+              : {}),
+          },
+        });
+        return;
+      }
+      const hours = monthlyHoursOf(payslip.calcInput);
+      const prepared = employerBulletinLines(
+        [
+          {
+            code: "1000",
+            label: "Salaire de base",
+            section: "EARNING",
+            base: salaryAmount,
+            rate: null,
+            amount: salaryAmount ?? "0",
+            formula: null,
+            note: null,
+            sortOrder: 1,
+          },
+        ],
+        hours,
+        item,
+      );
+      const paid = prepared[0];
+      if (!paid) return;
+      await tx.payslipLine.create({
+        data: {
+          organizationId,
+          payslipId,
+          code: paid.code,
+          label: paid.label,
+          section: "EARNING",
+          base: paid.base,
+          rate: paid.rate,
+          amount: paid.amount,
+          formula: paid.formula,
+          note: paid.note,
+          sortOrder: paid.sortOrder,
+        },
+      });
+    }, INTERACTIVE_TX);
+  return true;
+}
+
+async function dropEmployerBaseLines(
+  organizationId: string,
+  payslipId: string,
+  payslip: { period: { status: string } },
+  leftoverBase: Array<{ id: string }>,
+): Promise<boolean> {
+  await withClosedPayslipWriteTx(payslip.period.status === "CLOSED", async (tx) => {
+    await tx.payslipLine.deleteMany({
+      where: { organizationId, payslipId, id: { in: leftoverBase.map((line) => line.id) } },
     });
   });
-  return true;
+  return leftoverBase.length > 0;
 }
 
 /** Apply the hourly base line to every bulletin of every company. */

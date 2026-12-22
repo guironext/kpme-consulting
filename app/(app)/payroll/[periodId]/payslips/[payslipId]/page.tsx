@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { FileDown } from "lucide-react";
 import { calculate, type PayrollContext } from "@nova/payroll-engine";
 import { PayslipEditForm } from "@/components/payroll/payslip-edit-form";
+import { SalaryRecalcForm } from "@/components/payroll/salary-recalc-form";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
@@ -11,15 +12,18 @@ import { Notice, PageHeader, Stat } from "@/components/ui/page";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
 import { pathsFor } from "@/lib/auth/app-paths";
 import { requirePagePermission } from "@/lib/auth/session";
-import { db } from "@/lib/db";
+import { db, withDbRetry } from "@/lib/db";
 import { formatFcfa, formatNumber, periodLabel, toIsoDate } from "@/lib/format";
 import {
   payslipLineInExceptionalRubrique,
   payslipLineIsNonImposable,
   payslipLineShownOnBulletin,
+  isBaseSalaryPayslipLine,
+  isHourlyBaseSalaryLine,
   nonImposableLineVisible,
   LINE_SECTIONS,
   PAYSLIP_TYPES,
+  payslipTypeTone,
   PERIOD_STATUS,
   type PayrollPlanItemRef,
 } from "@/lib/labels";
@@ -50,6 +54,10 @@ export default async function PayslipPage({
 }: {
   params: Promise<{ periodId: string; payslipId: string }>;
 }) {
+  return withDbRetry(() => renderPayslipPage(params));
+}
+
+async function renderPayslipPage(params: Promise<{ periodId: string; payslipId: string }>) {
   const { periodId, payslipId } = await params;
   const session = await requirePagePermission("payroll:read");
   const payrollBase = pathsFor(session.role).payroll;
@@ -79,8 +87,8 @@ export default async function PayslipPage({
     session.permissions.has("payroll:validate") && payslip.period.status !== "CLOSED";
 
   // Seed formulas (catalog or BASE*RATE/100), fill Montant, persist + sync across companies.
+  const formulaByCode = canEdit ? await loadDefaultFormulas(session.organizationId) : new Map<string, string>();
   if (canEdit) {
-    const formulaByCode = await loadDefaultFormulas(session.organizationId);
     await ensurePayslipFormulas({
       organizationId: session.organizationId,
       payslipId: payslip.id,
@@ -96,6 +104,7 @@ export default async function PayslipPage({
         netPay: payslip.netPay.toString(),
         employerCost: payslip.employerCost.toString(),
       },
+      payslipType: payslip.type,
       lines: payslip.lines.map((l) => ({
         id: l.id,
         code: l.code,
@@ -191,6 +200,11 @@ export default async function PayslipPage({
   const showExceptional =
     payslip.type === "CONGES" || payslip.lines.some((line) => isExceptionalLine(line));
   const visibleLines = payslip.lines.filter((line) => payslipLineShownOnBulletin(line, payslip.type));
+  const salaryLine =
+    payslip.type === "EMPLOYER"
+      ? payslip.lines.find((line) => line.section === "EARNING" && isHourlyBaseSalaryLine(line))
+      : (payslip.lines.find((line) => line.section === "EARNING" && isBaseSalaryPayslipLine(line)) ??
+        payslip.lines.find((line) => line.section === "EARNING" && isHourlyBaseSalaryLine(line)));
 
   // Keep hidden lines in the editor payload so saving an added line cannot delete them.
   const editLines = payslip.lines.map((l) => ({
@@ -215,10 +229,14 @@ export default async function PayslipPage({
           <span className="flex flex-wrap items-center gap-2">
             {payslip.type === "CONGES"
               ? "Bulletin de paie - Congé"
-              : `Bulletin ${periodLabel(payslip.period.year, payslip.period.month)}`}
-            {payslip.type === "CONGES" ? ` · ${periodLabel(payslip.period.year, payslip.period.month)}` : ""}{" "}
+              : payslip.type === "EMPLOYER"
+                ? "Bulletin Employer"
+                : `Bulletin ${periodLabel(payslip.period.year, payslip.period.month)}`}
+            {payslip.type === "CONGES" || payslip.type === "EMPLOYER"
+              ? ` · ${periodLabel(payslip.period.year, payslip.period.month)}`
+              : ""}{" "}
             · matricule {snapshot.matricule}
-            <Badge tone={payslip.type === "NORMAL" ? "primary" : payslip.type === "CONGES" ? "warning" : "success"}>
+            <Badge tone={payslipTypeTone(payslip.type)}>
               {payslip.type === "CONGES" ? "Bulletin de paie - Congé" : PAYSLIP_TYPES[payslip.type]}
             </Badge>
             {snapshot.position ? <Badge>{snapshot.position}</Badge> : null}
@@ -289,6 +307,15 @@ export default async function PayslipPage({
         />
       </div>
 
+      {canEdit && salaryLine ? (
+        <SalaryRecalcForm
+          key={`${salaryLine.id}-${salaryLine.base?.toString() ?? ""}-${salaryLine.rate?.toString() ?? ""}`}
+          payslipId={payslip.id}
+          base={salaryLine.base?.toString() ?? salaryLine.amount.toString()}
+          rate={salaryLine.rate?.toString() ?? ""}
+        />
+      ) : null}
+
       <Card>
         <CardHeader
           title="Détail du calcul"
@@ -305,6 +332,7 @@ export default async function PayslipPage({
             lines={editLines}
             planItems={planItems}
             payslipType={payslip.type}
+            formulasByCode={Object.fromEntries(formulaByCode)}
           />
         ) : (
           <TableWrap>

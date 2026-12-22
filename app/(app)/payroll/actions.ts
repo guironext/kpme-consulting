@@ -16,18 +16,24 @@ import {
   calculatePeriod,
   type IssuablePayslipType,
 } from "@/lib/payroll/service";
-import { payslipLineShownOnBulletin } from "@/lib/labels";
+import {
+  isBaseSalaryPayslipLine,
+  isHourlyBaseSalaryLine,
+  isSeniorityPayslipLine,
+  payslipLineShownOnBulletin,
+} from "@/lib/labels";
 import { syncFormulasAcrossUserCompanies, totalsFromLines } from "@/lib/payroll/formula-catalog";
 import {
   evaluateLineFormula,
   FormulaError,
+  formulaInputsReady,
   moneyString,
   parseDecimalInput,
-  resolveLineFormula,
+  resolvePayslipLineFormula,
 } from "@/lib/payroll/line-formula";
 import { formObject } from "@/lib/validation/common";
 
-const issuablePayslipType = z.enum(["NORMAL", "CONGES", "GRATIFICATION"]);
+const issuablePayslipType = z.enum(["NORMAL", "CONGES", "GRATIFICATION", "EMPLOYER"]);
 
 async function loadPeriod(organizationId: string, periodId: string) {
   const period = await db.payrollPeriod.findFirst({ where: { id: periodId, organizationId } });
@@ -186,6 +192,129 @@ export async function calculateAction(periodId: string, _prev: ActionState, _fd:
       summary.errors ? ` — ${summary.errors} contrôle(s) bloquant(s) à corriger` : ""
     }.`;
   });
+}
+
+function salaryLineForRecalc<T extends { label: string; section: string }>(
+  lines: T[],
+  payslipType: string,
+): T | undefined {
+  if (payslipType === "EMPLOYER") {
+    return lines.find((line) => line.section === "EARNING" && isHourlyBaseSalaryLine(line));
+  }
+  return (
+    lines.find((line) => line.section === "EARNING" && isBaseSalaryPayslipLine(line)) ??
+    lines.find((line) => line.section === "EARNING" && isHourlyBaseSalaryLine(line))
+  );
+}
+
+/** Recalculate the open bulletin from the edited salary Base and Taux. */
+export async function recalculatePayslipSalary(
+  payslipId: string,
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const result = await runAction(async () => {
+    const session = await requirePermission("payroll:validate");
+    const orgId = session.organizationId;
+    const payslip = await db.payslip.findFirst({
+      where: { id: payslipId, organizationId: orgId },
+      include: { period: true, lines: { orderBy: { sortOrder: "asc" } } },
+    });
+    if (!payslip) throw new UserError("Bulletin introuvable.");
+    if (payslip.period.status === "CLOSED") {
+      throw new UserError("La période est clôturée : modification impossible.");
+    }
+
+    const base = parseDecimalInput(String(formData.get("base") ?? ""));
+    const rateRaw = String(formData.get("rate") ?? "").trim();
+    const rate = rateRaw ? parseDecimalInput(rateRaw) : null;
+    if (base === null) throw new UserError("Indiquez la base du salaire.");
+    if (rateRaw && rate === null) throw new UserError("Le taux du salaire est invalide.");
+    if (base < 0 || (rate !== null && rate < 0)) {
+      throw new UserError("La base et le taux du salaire doivent être positifs.");
+    }
+
+    const salary = salaryLineForRecalc(payslip.lines, payslip.type);
+    if (!salary) throw new UserError("Aucune ligne de salaire à recalculer sur ce bulletin.");
+
+    const amount = Math.round(rate === null ? base : base * rate);
+    const hours = payslip.type === "EMPLOYER" ? rate : null;
+    const note =
+      payslip.type === "EMPLOYER" && hours !== null
+        ? `${hours} h × ${base.toFixed(2)}`
+        : salary.note;
+
+    await db.$transaction(async (tx) => {
+      await tx.payslipLine.update({
+        where: { id: salary.id },
+        data: {
+          base: String(base),
+          rate: rate === null ? null : String(rate),
+          amount: String(amount),
+          formula: rate === null ? salary.formula : "BASE * RATE",
+          note,
+        },
+      });
+
+      const seniority = payslip.lines.find(
+        (line) => line.section === "EARNING" && isSeniorityPayslipLine(line),
+      );
+      if (seniority) {
+        const seniorityRate = seniority.rate === null ? null : Number(seniority.rate);
+        const seniorityAmount =
+          seniorityRate !== null && Number.isFinite(seniorityRate)
+            ? Math.round((amount * seniorityRate) / 100)
+            : Number(seniority.amount);
+        await tx.payslipLine.update({
+          where: { id: seniority.id },
+          data: {
+            base: String(amount),
+            amount: String(seniorityAmount),
+          },
+        });
+      }
+
+      await audit(
+        session,
+        {
+          action: "payslip.recalculate_salary",
+          entity: "Payslip",
+          entityId: payslip.id,
+          summary: `Recalcul du salaire du bulletin ${payslip.number} : base ${base}${rate === null ? "" : ` × taux ${rate}`}.`,
+          before: { amount: salary.amount.toString(), base: salary.base?.toString() ?? null, rate: salary.rate?.toString() ?? null },
+          after: { amount: String(amount), base: String(base), rate: rate === null ? null : String(rate) },
+        },
+        tx,
+      );
+    }, INTERACTIVE_TX);
+
+    if (payslip.type !== "EMPLOYER") {
+      const { ensurePayslipHourlyBaseLine } = await import("@/lib/payroll/hourly-base");
+      await ensurePayslipHourlyBaseLine(orgId, payslip.id);
+    }
+    const { refreshPayslipStatutoryAmounts } = await import("@/lib/payroll/recurring-lines");
+    await refreshPayslipStatutoryAmounts(orgId, payslip.id);
+    const { ensurePayslipCmu } = await import("@/lib/payroll/cmu");
+    await ensurePayslipCmu(orgId, payslip.id);
+    const { recomputePayslipTotals } = await import("@/lib/payroll/payslip-totals");
+    await recomputePayslipTotals(orgId, payslip.id);
+
+    return { message: "Salaire recalculé." };
+  });
+
+  if (result?.ok) {
+    const payslip = await db.payslip.findFirst({
+      where: { id: payslipId },
+      select: { periodId: true },
+    });
+    if (payslip) {
+      refresh(payslip.periodId);
+      revalidatePath(`/payroll/${payslip.periodId}/payslips/${payslipId}`);
+      revalidatePath(`/gestionnaire/paie/${payslip.periodId}/payslips/${payslipId}`);
+      revalidatePath(`/gestionnaire/bulletins/${payslip.periodId}`);
+    }
+  }
+  return result;
 }
 
 /** Create or replace one employee's bulletin of a given type on a period. */
@@ -383,10 +512,15 @@ export async function updatePayslipLines(
     const resolved: Resolved[] = active.map((line, index) => {
       const base = parseDecimalInput(line.base ?? "");
       const rate = parseDecimalInput(line.rate ?? "");
-      const formula = resolveLineFormula(line.formula, line.base, line.rate);
+      const formula = resolvePayslipLineFormula({
+        formula: line.formula,
+        base: line.base,
+        rate: line.rate,
+        hourly: isHourlyBaseSalaryLine({ label: line.label }),
+      });
       let amount: number | null = parseDecimalInput(line.amount ?? "");
 
-      if (formula) {
+      if (formula && formulaInputsReady(formula, line.base, line.rate)) {
         try {
           // First pass: BASE / RATE only (cross-line refs filled in second pass).
           amount = evaluateLineFormula(formula, {
@@ -433,6 +567,7 @@ export async function updatePayslipLines(
       let changed = false;
       for (const r of resolved) {
         if (!r.formula) continue;
+        if (!formulaInputsReady(r.formula, r.base, r.rate)) continue;
         const base = r.base === null ? 0 : Number(r.base);
         const rate = r.rate === null ? 0 : Number(r.rate);
         try {
@@ -546,6 +681,7 @@ export async function updatePayslipLines(
           rubrique: line.rubrique,
         })),
         planItems,
+        payslip.type,
       );
       const gross = totals.gross;
       const employeeContributions = totals.employeeContributions;

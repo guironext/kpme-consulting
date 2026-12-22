@@ -1,7 +1,12 @@
 import "server-only";
 import { D, dec, resolvePayslipSystemCodes, roundFcfa, type Dec } from "@nova/payroll-engine";
 import { db, INTERACTIVE_TX } from "@/lib/db";
-import { exceptionalLineVisibleOnPayslip, isBaseSalaryPayslipLine, isHourlyBaseSalaryLine } from "@/lib/labels";
+import { allowClosedPayslipWrite, withClosedPayslipWriteTx } from "@/lib/payroll/closed-writes";
+import {
+  exceptionalLineVisibleOnPayslip,
+  hourlyLineExcludedFromStatutoryBase,
+  isBaseSalaryPayslipLine,
+} from "@/lib/labels";
 import { loadDefaultFormulas } from "@/lib/payroll/formula-catalog";
 import { ensurePayslipItsAbatement } from "@/lib/payroll/its-abatement";
 import { ensurePayslipNationalContribution } from "@/lib/payroll/national-contribution";
@@ -56,18 +61,6 @@ function money(value: Money): string | null {
   if (value === null || value === undefined) return null;
   const text = value.toString().trim();
   return text === "" ? null : text;
-}
-
-async function withClosedPayslipWrites<T>(needed: boolean, fn: () => Promise<T>): Promise<T> {
-  if (!needed) return fn();
-  await db.$executeRawUnsafe(`ALTER TABLE "Payslip" DISABLE TRIGGER "Payslip_closed_lock"`);
-  await db.$executeRawUnsafe(`ALTER TABLE "PayslipLine" DISABLE TRIGGER "PayslipLine_closed_lock"`);
-  try {
-    return await fn();
-  } finally {
-    await db.$executeRawUnsafe(`ALTER TABLE "PayslipLine" ENABLE TRIGGER "PayslipLine_closed_lock"`);
-    await db.$executeRawUnsafe(`ALTER TABLE "Payslip" ENABLE TRIGGER "Payslip_closed_lock"`);
-  }
 }
 
 function minDec(a: Dec, b: Dec): Dec {
@@ -186,7 +179,7 @@ export async function ensurePayslipRecurringLines(
       period: { select: { status: true, year: true, month: true } },
     },
   });
-  if (!payslip || payslip.type !== "NORMAL") return false;
+  if (!payslip || (payslip.type !== "NORMAL" && payslip.type !== "EMPLOYER")) return false;
 
   const bounds = periodBounds(payslip.period.year, payslip.period.month);
   const startDate = asDate(bounds.start);
@@ -272,8 +265,8 @@ export async function ensurePayslipRecurringLines(
   }
 
   let changed = false;
-  await withClosedPayslipWrites(payslip.period.status === "CLOSED", async () => {
-    await db.$transaction(async (tx) => {
+  await db.$transaction(async (tx) => {
+      await allowClosedPayslipWrite(tx, payslip.period.status === "CLOSED");
       await tx.$queryRaw`
         SELECT id FROM "Payslip"
         WHERE id = ${payslipId} AND "organizationId" = ${organizationId}
@@ -356,7 +349,6 @@ export async function ensurePayslipRecurringLines(
       }
 
     }, INTERACTIVE_TX);
-  });
 
   if (!changed) return false;
 
@@ -444,8 +436,8 @@ export async function removeRecurringLinesFromEmployeePayslips(
     const removable = lines.filter((line) => new D(line.amount.toString()).equals(new D(computed.amount)));
     if (removable.length === 0) continue;
 
-    await withClosedPayslipWrites(payslip.period.status === "CLOSED", async () => {
-      await db.payslipLine.deleteMany({
+    await withClosedPayslipWriteTx(payslip.period.status === "CLOSED", async (tx) => {
+      await tx.payslipLine.deleteMany({
         where: { organizationId, payslipId: payslip.id, id: { in: removable.map((line) => line.id) } },
       });
     });
@@ -476,7 +468,7 @@ async function refreshPayslipContributions(organizationId: string, payslipId: st
   let taxableGross = new D(0);
   for (const line of payslip.lines) {
     if (line.section !== "EARNING") continue;
-    if (isHourlyBaseSalaryLine(line)) continue;
+    if (hourlyLineExcludedFromStatutoryBase(line, payslip.type)) continue;
     const item = byCode.get(line.code);
     const amount = new D(line.amount.toString());
     const ceiling = item?.exemptCeiling ? new D(item.exemptCeiling.toString()) : null;
@@ -599,8 +591,8 @@ async function refreshPayslipContributions(organizationId: string, payslipId: st
     },
   ];
 
-  await withClosedPayslipWrites(payslip.period.status === "CLOSED", async () => {
-    await db.$transaction(async (tx) => {
+  await db.$transaction(async (tx) => {
+      await allowClosedPayslipWrite(tx, payslip.period.status === "CLOSED");
       const lines = await tx.payslipLine.findMany({ where: { payslipId, organizationId } });
       for (const update of updates) {
         const matches = lines.filter(update.match);
@@ -636,7 +628,6 @@ async function refreshPayslipContributions(organizationId: string, payslipId: st
         data: { cnpsBase: cnpsBase.toString(), taxableGross: taxableGross.toString() },
       });
     }, INTERACTIVE_TX);
-  });
 }
 
 /** Recompute CNPS, ITS, employer taxes and totals from the bulletin lines. */
@@ -676,8 +667,8 @@ async function refreshNetTaxable(organizationId: string, payslipId: string): Pro
   const taxable = new D(payslip.taxableGross.toString());
   const netTaxable = maxDec(taxable.minus(pension), new D(0));
   if (Number(payslip.netTaxable) === Number(netTaxable)) return;
-  await withClosedPayslipWrites(payslip.period.status === "CLOSED", async () => {
-    await db.payslip.update({
+  await withClosedPayslipWriteTx(payslip.period.status === "CLOSED", async (tx) => {
+    await tx.payslip.update({
       where: { id: payslipId },
       data: { netTaxable: netTaxable.toString() },
     });

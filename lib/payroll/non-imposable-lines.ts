@@ -1,5 +1,6 @@
 import "server-only";
 import { db, INTERACTIVE_TX } from "@/lib/db";
+import { allowClosedPayslipWrite } from "@/lib/payroll/closed-writes";
 import {
   payslipLineIsNonImposable,
   isNonSoumisePayrollItem,
@@ -10,19 +11,6 @@ import { loadDefaultFormulas } from "@/lib/payroll/formula-catalog";
 
 /** Internal marker: non-imposable lines were offered once, so a removal stays removed. */
 export const NON_IMPOSABLE_READY = "NON_IMPOSABLE_READY";
-
-/** Closed bulletins stay printable: insert the missing zero lines, then lock the period again. */
-async function withClosedPayslipWrites<T>(needed: boolean, fn: () => Promise<T>): Promise<T> {
-  if (!needed) return fn();
-  await db.$executeRawUnsafe(`ALTER TABLE "Payslip" DISABLE TRIGGER "Payslip_closed_lock"`);
-  await db.$executeRawUnsafe(`ALTER TABLE "PayslipLine" DISABLE TRIGGER "PayslipLine_closed_lock"`);
-  try {
-    return await fn();
-  } finally {
-    await db.$executeRawUnsafe(`ALTER TABLE "PayslipLine" ENABLE TRIGGER "PayslipLine_closed_lock"`);
-    await db.$executeRawUnsafe(`ALTER TABLE "Payslip" ENABLE TRIGGER "Payslip_closed_lock"`);
-  }
-}
 
 type PlanItem = PayrollPlanItemRef & {
   sortOrder: number;
@@ -111,8 +99,8 @@ export async function ensurePayslipNonImposableLines(
   ]);
 
   let changed = false;
-  await withClosedPayslipWrites(payslip.period.status === "CLOSED", async () => {
-    await db.$transaction(async (tx) => {
+  await db.$transaction(async (tx) => {
+      await allowClosedPayslipWrite(tx, payslip.period.status === "CLOSED");
       // Serialize concurrent bulletin opens so the same rubrique is not inserted twice.
       await tx.$queryRaw`
         SELECT id FROM "Payslip"
@@ -177,7 +165,6 @@ export async function ensurePayslipNonImposableLines(
         },
       });
     }, INTERACTIVE_TX);
-  });
 
   return changed;
 }

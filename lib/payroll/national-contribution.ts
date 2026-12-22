@@ -1,6 +1,7 @@
 import "server-only";
 import { resolvePayslipSystemCodes, roundFcfa } from "@nova/payroll-engine";
 import { db, INTERACTIVE_TX } from "@/lib/db";
+import { allowClosedPayslipWrite } from "@/lib/payroll/closed-writes";
 import { toIsoDate } from "@/lib/format";
 import { totalsFromLines } from "@/lib/payroll/formula-catalog";
 
@@ -66,18 +67,6 @@ async function nationalContributionRate(organizationId: string, asOf: string): P
   return Number.isFinite(rate) && rate >= 0 ? rate : DEFAULT_RATE;
 }
 
-async function withClosedPayslipWrites<T>(needed: boolean, fn: () => Promise<T>): Promise<T> {
-  if (!needed) return fn();
-  await db.$executeRawUnsafe(`ALTER TABLE "Payslip" DISABLE TRIGGER "Payslip_closed_lock"`);
-  await db.$executeRawUnsafe(`ALTER TABLE "PayslipLine" DISABLE TRIGGER "PayslipLine_closed_lock"`);
-  try {
-    return await fn();
-  } finally {
-    await db.$executeRawUnsafe(`ALTER TABLE "PayslipLine" ENABLE TRIGGER "PayslipLine_closed_lock"`);
-    await db.$executeRawUnsafe(`ALTER TABLE "Payslip" ENABLE TRIGGER "Payslip_closed_lock"`);
-  }
-}
-
 /**
  * Put the employer Contribution nationale on a bulletin and keep employer totals in sync.
  * Net pay is unchanged: CN is paid by the employer, at 1.2 % of the taxable gross.
@@ -88,7 +77,7 @@ export async function ensurePayslipNationalContribution(
 ): Promise<boolean> {
   const payslip = await db.payslip.findFirst({
     where: { id: payslipId, organizationId },
-    select: { id: true, period: { select: { status: true, year: true, month: true } } },
+    select: { id: true, type: true, period: { select: { status: true, year: true, month: true } } },
   });
   if (!payslip) return false;
 
@@ -105,8 +94,8 @@ export async function ensurePayslipNationalContribution(
   const label = cnItem?.label?.trim() || "CN contribution nationale";
 
   let changed = false;
-  await withClosedPayslipWrites(payslip.period.status === "CLOSED", async () => {
-    await db.$transaction(async (tx) => {
+  await db.$transaction(async (tx) => {
+      await allowClosedPayslipWrite(tx, payslip.period.status === "CLOSED");
       await tx.$queryRaw`
         SELECT id FROM "Payslip"
         WHERE id = ${payslipId} AND "organizationId" = ${organizationId}
@@ -190,6 +179,7 @@ export async function ensurePayslipNationalContribution(
           rubrique: line.rubrique,
         })),
         planItems,
+        fresh.type,
       );
       await tx.payslip.update({
         where: { id: payslipId },
@@ -199,7 +189,6 @@ export async function ensurePayslipNationalContribution(
         },
       });
     }, INTERACTIVE_TX);
-  });
 
   return changed;
 }

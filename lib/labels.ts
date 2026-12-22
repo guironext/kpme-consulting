@@ -24,8 +24,16 @@ export const PAYSLIP_TYPES = {
   NORMAL: "Bulletin normal",
   CONGES: "Bulletin de congés",
   GRATIFICATION: "Bulletin de gratification",
+  EMPLOYER: "Bulletin Employer",
   RECTIFICATIVE: "Bulletin rectificatif",
 } as const;
+
+export function payslipTypeTone(type: string): BadgeTone {
+  if (type === "NORMAL") return "primary";
+  if (type === "CONGES") return "warning";
+  if (type === "EMPLOYER") return "neutral";
+  return "success";
+}
 
 export const EMPLOYEE_STATUS: Record<"ACTIVE" | "SUSPENDED" | "LEFT", { label: string; tone: BadgeTone }> = {
   ACTIVE: { label: "Actif", tone: "success" },
@@ -128,6 +136,19 @@ export function isHourlyBaseSalaryLine(line: { label: string }): boolean {
   return isHourlyBaseSalaryLabel(line.label);
 }
 
+/** On a Bulletin Employer the hourly line is the paid base salary, not a memo. */
+export function hourlySalaryCountsInGross(payslipType?: string | null): boolean {
+  return payslipType === "EMPLOYER";
+}
+
+/** Hourly memo lines stay out of CNPS and ITS bases, except on a Bulletin Employer. */
+export function hourlyLineExcludedFromStatutoryBase(
+  line: { label: string },
+  payslipType?: string | null,
+): boolean {
+  return isHourlyBaseSalaryLine(line) && !hourlySalaryCountsInGross(payslipType);
+}
+
 /** Prime d'ancienneté : absente du bulletin de congés. */
 export function isSeniorityPayslipLine(line: { label: string }): boolean {
   const key = payrollItemLabelKey(line.label);
@@ -164,6 +185,7 @@ export function payslipLineShownOnBulletin(
   payslipType: string,
 ): boolean {
   if (line.manual || line.rubrique) return true;
+  if (payslipType === "EMPLOYER" && isBaseSalaryPayslipLine(line)) return false;
   return (
     exceptionalLineVisibleOnPayslip(line, payslipType) &&
     !(payslipType === "CONGES" && isCongesReplacedPayslipLine(line))

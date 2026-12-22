@@ -13,8 +13,9 @@ import { formatFcfa } from "@/lib/format";
 import {
   evaluateLineFormula,
   FormulaError,
+  formulaInputsReady,
   parseDecimalInput,
-  resolveLineFormula,
+  resolvePayslipLineFormula,
 } from "@/lib/payroll/line-formula";
 import {
   isExceptionalPayrollItem,
@@ -128,12 +129,36 @@ function parseAmountInput(raw: string): string {
   return String(Math.round(n));
 }
 
+function catalogFormulaFor(
+  line: EditablePayslipLine,
+  formulasByCode: Record<string, string>,
+): string | null {
+  return formulasByCode[line.code.trim().toUpperCase()] ?? null;
+}
+
+function seedLineFormula(
+  line: EditablePayslipLine,
+  formulasByCode: Record<string, string>,
+): string {
+  return (
+    resolvePayslipLineFormula({
+      formula: normalizeFormula(line.formula),
+      base: line.base,
+      rate: line.rate,
+      catalogFormula: catalogFormulaFor(line, formulasByCode),
+      hourly: isHourlyBaseSalaryLine(line),
+    }) ?? ""
+  );
+}
+
 function tryApplyFormula(
   line: EditablePayslipLine,
   peers: EditablePayslipLine[],
 ): { amount: string; error: string | null } {
   const formula = normalizeFormula(line.formula);
   if (!formula) return { amount: line.amount, error: null };
+  // Keep the typed amount when the formula still needs an empty Base or Taux.
+  if (!formulaInputsReady(formula, line.base, line.rate)) return { amount: line.amount, error: null };
   try {
     // FCFA amounts are whole francs.
     const amount = String(Math.round(evaluateLineFormula(formula, buildVars(line, peers))));
@@ -144,16 +169,12 @@ function tryApplyFormula(
   }
 }
 
-/** Seed default BASE*RATE/100 when needed, then recompute Montant (multi-pass). */
+/** Seed the rubrique formula when needed, then recompute Montant (multi-pass). */
 function recomputeAllLines(
   source: EditablePayslipLine[],
+  formulasByCode: Record<string, string> = {},
 ): { lines: EditablePayslipLine[]; errors: Record<string, string> } {
-  let working = source.map((l) => {
-    const seeded = isHourlyBaseSalaryLine(l)
-      ? normalizeFormula(l.formula) || "BASE * RATE"
-      : resolveLineFormula(normalizeFormula(l.formula), l.base, l.rate) ?? "";
-    return { ...l, formula: seeded };
-  });
+  let working = source.map((l) => ({ ...l, formula: seedLineFormula(l, formulasByCode) }));
   const nextErrors: Record<string, string> = {};
   for (let pass = 0; pass < working.length + 1; pass++) {
     let changed = false;
@@ -202,19 +223,22 @@ export function PayslipEditForm({
   lines: initialLines,
   planItems,
   payslipType,
+  formulasByCode = {},
 }: {
   payslipId: string;
   lines: EditablePayslipLine[];
   planItems: PayrollPlanItemRef[];
   payslipType: string;
+  formulasByCode?: Record<string, string>;
 }) {
-  // Auto-seed formulas (BASE * RATE / 100) and fill Montant on first render.
-  const [boot] = useState(() => recomputeAllLines(initialLines));
+  // Auto-seed formulas and fill Montant on first render.
+  const [boot] = useState(() => recomputeAllLines(initialLines, formulasByCode));
   const [lines, setLines] = useState<EditablePayslipLine[]>(boot.lines);
   const [errors, setErrors] = useState<Record<string, string>>(boot.errors);
   const [amountFocusId, setAmountFocusId] = useState<string | null>(null);
   const [nonImposableIds, setNonImposableIds] = useState<Set<string>>(() => new Set());
   const [revealId, setRevealId] = useState<string | null>(null);
+  const [recalcNotice, setRecalcNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (!revealId) return;
@@ -304,35 +328,38 @@ export function PayslipEditForm({
 
     const seeded = next.map((l) => {
       if (l.id !== id) return l;
-      const formula =
-        resolveLineFormula(normalizeFormula(l.formula), l.base, l.rate) ??
-        normalizeFormula(l.formula);
-      return { ...l, formula };
+      return { ...l, formula: seedLineFormula(l, formulasByCode) || normalizeFormula(l.formula) };
     });
-    const { lines: recomputed, errors: nextErrors } = recomputeAllLines(seeded);
+    const { lines: recomputed, errors: nextErrors } = recomputeAllLines(seeded, formulasByCode);
     setErrors(nextErrors);
     setLines(recomputed);
   }
 
-  function applyFormula(id: string) {
+  function applyFormula(id: string, opts?: { quiet?: boolean }) {
     const line = lines.find((l) => l.id === id);
     if (!line) return;
-    const formula =
-      resolveLineFormula(normalizeFormula(line.formula), line.base, line.rate) ?? "";
+    const formula = seedLineFormula(line, formulasByCode);
     if (!formula) {
-      setLineError(id, "Saisissez une formule (ou Base et Taux) avant d'appliquer.");
+      if (!opts?.quiet) {
+        setLineError(id, "Saisissez une formule (ou Base et Taux) avant d'appliquer.");
+      }
       return;
     }
     const seeded = lines.map((l) => (l.id === id ? { ...l, formula } : l));
-    const { lines: next, errors: nextErrors } = recomputeAllLines(seeded);
+    const { lines: next, errors: nextErrors } = recomputeAllLines(seeded, formulasByCode);
     setErrors(nextErrors);
     setLines(next);
   }
 
   function applyAllFormulas() {
-    const { lines: next, errors: nextErrors } = recomputeAllLines(lines);
+    const { lines: next, errors: nextErrors } = recomputeAllLines(lines, formulasByCode);
     setErrors(nextErrors);
     setLines(next);
+    setRecalcNotice(
+      Object.keys(nextErrors).length > 0
+        ? "Certaines formules n'ont pas pu être calculées. Corrigez-les puis réessayez."
+        : "Montants recalculés. La formule est conservée à l'enregistrement sur toutes vos sociétés.",
+    );
   }
 
   function addLine(section: Section) {
@@ -474,6 +501,7 @@ export function PayslipEditForm({
         setRubrique={setRubrique}
         applyFormula={applyFormula}
         applyAllFormulas={applyAllFormulas}
+        recalcNotice={recalcNotice}
         removeLine={removeLine}
         addLine={addLine}
         addExceptionalLine={addExceptionalLine}
@@ -495,6 +523,7 @@ function PayslipEditFormFields({
   setRubrique,
   applyFormula,
   applyAllFormulas,
+  recalcNotice,
   removeLine,
   addLine,
   addExceptionalLine,
@@ -509,8 +538,9 @@ function PayslipEditFormFields({
   setAmountFocusId: (id: string | null) => void;
   patchLine: (id: string, patch: Partial<EditablePayslipLine>, opts?: { apply?: boolean }) => void;
   setRubrique: (id: string, choice: PayslipRubriqueChoice) => void;
-  applyFormula: (id: string) => void;
+  applyFormula: (id: string, opts?: { quiet?: boolean }) => void;
   applyAllFormulas: () => void;
+  recalcNotice: string | null;
   removeLine: (id: string) => void;
   addLine: (section: Section) => void;
   addExceptionalLine: () => void;
@@ -557,6 +587,11 @@ function PayslipEditFormFields({
           <Calculator className="size-4" aria-hidden /> Recalculer les montants
         </Button>
       </div>
+      {recalcNotice ? (
+        <p className="px-5 text-xs text-primary" role="status">
+          {recalcNotice}
+        </p>
+      ) : null}
       <TableWrap>
         <Table>
           <thead>
@@ -777,7 +812,7 @@ function PayslipLineEditorRow({
   setRubrique: (id: string, choice: PayslipRubriqueChoice) => void;
   planItems: PayrollPlanItemRef[];
   payslipType: string;
-  applyFormula: (id: string) => void;
+  applyFormula: (id: string, opts?: { quiet?: boolean }) => void;
   removeLine: (id: string) => void;
 }) {
   const hasFormula = Boolean(l.formula.trim());
@@ -872,7 +907,7 @@ function PayslipLineEditorRow({
             <Input
               value={l.formula}
               onChange={(e) => patchLine(l.id, { formula: e.target.value }, { apply: false })}
-              onBlur={() => applyFormula(l.id)}
+              onBlur={() => applyFormula(l.id, { quiet: true })}
               placeholder="BASE * RATE / 100"
               aria-label="Formule"
               className="h-9 flex-1 font-mono text-xs"
@@ -902,7 +937,7 @@ function PayslipLineEditorRow({
               setAmountFocusId(null);
               // With a formula, Montant always comes from the formula (kept).
               if (l.formula.trim()) {
-                applyFormula(l.id);
+                applyFormula(l.id, { quiet: true });
                 return;
               }
               const n = parseDecimalInput(l.amount);

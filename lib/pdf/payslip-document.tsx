@@ -315,22 +315,31 @@ function fcfa(value: string | number | null | undefined): string {
   return `${grouped}F CFA`;
 }
 
+/** Drop trailing zeros after the comma: 173,330 → 173,33 and 173,000 → 173. */
+function trimPrintedDecimals(value: string): string {
+  if (!value.includes(",")) return value;
+  return value.replace(/0+$/, "").replace(/,$/, "");
+}
+
+function groupedInteger(value: number): string {
+  return new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 })
+    .format(value)
+    .replace(/[\u202f\u00a0]/g, " ");
+}
+
 function baseFmt(value: string | null | undefined): string {
   if (!value) return "";
-  const n = Number(value);
+  const n = Number(String(value).replace(",", "."));
   if (!Number.isFinite(n)) return "";
   const [integer, decimals] = n.toFixed(3).split(".");
-  const grouped = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 })
-    .format(Number(integer))
-    .replace(/[\u202f\u00a0]/g, " ");
-  return `${grouped},${decimals}`;
+  return trimPrintedDecimals(`${groupedInteger(Number(integer))},${decimals}`);
 }
 
 function rateFmt(value: string | null | undefined): string {
   if (!value) return "";
-  const n = Number(value);
+  const n = Number(String(value).replace(",", "."));
   if (!Number.isFinite(n)) return "";
-  return n.toFixed(4).replace(".", ",");
+  return trimPrintedDecimals(n.toFixed(4).replace(".", ","));
 }
 
 function formatLeaveDay(iso: string): string {
@@ -340,9 +349,14 @@ function formatLeaveDay(iso: string): string {
 
 function hoursFmt(value: string | null | undefined): string {
   if (!value) return "";
-  const n = Number(value);
+  const n = Number(String(value).replace(",", "."));
   if (!Number.isFinite(n)) return "";
-  return n.toFixed(2).replace(".", ",");
+  return trimPrintedDecimals(n.toFixed(2).replace(".", ","));
+}
+
+function printedNumber(value: string | null | undefined, fallback = ""): string {
+  if (!value) return fallback;
+  return hoursFmt(value) || value;
 }
 
 function Info({ label, value }: { label: string; value?: string | null }) {
@@ -523,7 +537,7 @@ function PayslipPage({ data }: { data: PayslipPdfData }) {
   const nonImposable = nonImposableRows(data.lines);
   const exceptional = data.payslipType === "CONGES" ? exceptionalRows(data.lines) : [];
   const category = e.category || "";
-  const horaire = e.monthlyHours || "173,33";
+  const horaire = printedNumber(e.monthlyHours, "173,33");
   const fullName = `${e.lastName ?? ""} ${e.firstName ?? ""}`.trim() || "—";
 
   const cumCols = [
@@ -577,8 +591,12 @@ function PayslipPage({ data }: { data: PayslipPdfData }) {
           </View>
         </View>
         <View style={s.titleWrap}>
-          <Text style={data.payslipType === "CONGES" ? s.titleConges : s.title}>
-            {data.payslipType === "CONGES" ? "Bulletin de paie - Congé" : "BULLETIN  DE  PAIE"}
+          <Text style={data.payslipType === "CONGES" || data.payslipType === "EMPLOYER" ? s.titleConges : s.title}>
+            {data.payslipType === "CONGES"
+              ? "Bulletin de paie - Congé"
+              : data.payslipType === "EMPLOYER"
+                ? "Bulletin - Paie - Employer"
+                : "BULLETIN  DE  PAIE"}
           </Text>
           <Text style={s.periodLine}>
             Période du {shortDate(data.period.start)} au {shortDate(data.period.end)}
@@ -612,7 +630,7 @@ function PayslipPage({ data }: { data: PayslipPdfData }) {
               <Info label="Niveau" value={category} />
               <Info label="Coef." value={category} />
               <Info label="Horaire" value={horaire} />
-              <Info label="Parts" value={e.taxParts} />
+              <Info label="Parts" value={printedNumber(e.taxParts, e.taxParts || "")} />
             </View>
           </View>
         </View>
@@ -811,22 +829,22 @@ function PayslipPage({ data }: { data: PayslipPdfData }) {
             </View>
             <View style={{ width: "22%", borderLeftWidth: 0.35, borderLeftColor: COL }}>
               <Text style={[s.leaveCell, s.bold, s.center]}>Pris</Text>
-              <Text style={[s.leaveCell, s.center]}>{hoursFmt(data.leave?.taken) || data.leave?.taken || "0,00"}</Text>
-              <Text style={[s.leaveCell, s.center]}>0,00</Text>
+              <Text style={[s.leaveCell, s.center]}>{hoursFmt(data.leave?.taken) || data.leave?.taken || "0"}</Text>
+              <Text style={[s.leaveCell, s.center]}>0</Text>
             </View>
             <View style={{ width: "22%", borderLeftWidth: 0.35, borderLeftColor: COL }}>
               <Text style={[s.leaveCell, s.bold, s.center]}>Restant</Text>
               <Text style={[s.leaveCell, s.center]}>
-                {hoursFmt(data.leave?.remaining) || data.leave?.remaining || "0,00"}
+                {hoursFmt(data.leave?.remaining) || data.leave?.remaining || "0"}
               </Text>
-              <Text style={[s.leaveCell, s.center]}>0,00</Text>
+              <Text style={[s.leaveCell, s.center]}>0</Text>
             </View>
             <View style={{ width: "22%", borderLeftWidth: 0.35, borderLeftColor: COL }}>
               <Text style={[s.leaveCell, s.bold, s.center]}>Acquis</Text>
               <Text style={[s.leaveCell, s.center]}>
-                {hoursFmt(data.leave?.accrued) || data.leave?.accrued || "0,00"}
+                {hoursFmt(data.leave?.accrued) || data.leave?.accrued || "0"}
               </Text>
-              <Text style={[s.leaveCell, s.center]}>0,00</Text>
+              <Text style={[s.leaveCell, s.center]}>0</Text>
             </View>
           </View>
         </View>

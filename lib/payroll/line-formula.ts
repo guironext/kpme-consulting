@@ -30,6 +30,47 @@ export function resolveLineFormula(
   return null;
 }
 
+const HOURLY_PRODUCT_FORMULA = "BASE * RATE";
+
+function compactFormula(formula: string): string {
+  return formula.replace(/\s+/g, "").toUpperCase();
+}
+
+/**
+ * Hourly base salary is hours × rate. The percentage default must not divide that product by 100.
+ */
+export function resolvePayslipLineFormula(opts: {
+  formula?: string | null;
+  base?: string | null;
+  rate?: string | null;
+  catalogFormula?: string | null;
+  hourly?: boolean;
+}): string | null {
+  if (opts.hourly) {
+    const explicit = (opts.formula?.trim() || opts.catalogFormula?.trim() || "").trim();
+    if (!explicit || compactFormula(explicit) === "BASE*RATE/100") return HOURLY_PRODUCT_FORMULA;
+    return explicit;
+  }
+  return resolveLineFormula(opts.formula, opts.base, opts.rate, opts.catalogFormula);
+}
+
+/** A formula that names BASE or RATE can run only when that value is filled in. */
+export function formulaInputsReady(
+  formula: string,
+  base: string | null | undefined,
+  rate: string | null | undefined,
+): boolean {
+  const src = formula.trim();
+  if (!src) return false;
+  if (/(^|[^A-Za-z0-9_])BASE([^A-Za-z0-9_]|$)/i.test(src) && parseDecimalInput(base ?? "") === null) {
+    return false;
+  }
+  if (/(^|[^A-Za-z0-9_])RATE([^A-Za-z0-9_]|$)/i.test(src) && parseDecimalInput(rate ?? "") === null) {
+    return false;
+  }
+  return true;
+}
+
 export type FormulaVars = Record<string, number>;
 
 export class FormulaError extends Error {

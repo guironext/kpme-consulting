@@ -21,7 +21,7 @@ import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { loadEmployeeFormOptions } from "@/lib/employees/options";
 import { formatDate, periodLabel } from "@/lib/format";
-import { EMPLOYEE_STATUS, PAYSLIP_TYPES } from "@/lib/labels";
+import { EMPLOYEE_STATUS, PAYSLIP_TYPES, payslipTypeTone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import type { Prisma } from "@/generated/prisma/client";
 
@@ -34,12 +34,13 @@ function initials(lastName: string, firstName: string) {
   return `${lastName.charAt(0)}${firstName.charAt(0)}`.toUpperCase();
 }
 
-const BULLETIN_ORDER = ["NORMAL", "CONGES", "GRATIFICATION"] as const;
+const BULLETIN_ORDER = ["NORMAL", "CONGES", "GRATIFICATION", "EMPLOYER"] as const;
 
 const BULLETIN_SHORT: Record<(typeof BULLETIN_ORDER)[number], string> = {
   NORMAL: "Normal",
   CONGES: "Congé",
   GRATIFICATION: "Gratification",
+  EMPLOYER: "Employer",
 };
 
 type EmployeeBulletin = {
@@ -73,9 +74,7 @@ function EmployeeBulletins({
                 href={`${payrollBase}/${slip.periodId}/payslips/${slip.id}`}
                 title={PAYSLIP_TYPES[slip.type]}
               >
-                <Badge
-                  tone={slip.type === "NORMAL" ? "primary" : slip.type === "CONGES" ? "warning" : "success"}
-                >
+                <Badge tone={payslipTypeTone(slip.type)}>
                   {BULLETIN_SHORT[slip.type]}
                 </Badge>
               </Link>
@@ -167,7 +166,14 @@ export default async function EmployeesPage({
       : [];
   const bulletinsByEmployee = new Map<string, EmployeeBulletin[]>();
   for (const slip of payslipRows) {
-    if (slip.type !== "NORMAL" && slip.type !== "CONGES" && slip.type !== "GRATIFICATION") continue;
+    if (
+      slip.type !== "NORMAL" &&
+      slip.type !== "CONGES" &&
+      slip.type !== "GRATIFICATION" &&
+      slip.type !== "EMPLOYER"
+    ) {
+      continue;
+    }
     const list = bulletinsByEmployee.get(slip.employeeId) ?? [];
     list.push({
       id: slip.id,

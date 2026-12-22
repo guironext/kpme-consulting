@@ -1,17 +1,8 @@
 import "server-only";
 import { db } from "@/lib/db";
 import type { PayrollPlanItemRef } from "@/lib/labels";
+import { withClosedPayslipWriteTx } from "@/lib/payroll/closed-writes";
 import { totalsFromLines } from "@/lib/payroll/formula-catalog";
-
-async function withClosedPayslipWrites<T>(needed: boolean, fn: () => Promise<T>): Promise<T> {
-  if (!needed) return fn();
-  await db.$executeRawUnsafe(`ALTER TABLE "Payslip" DISABLE TRIGGER "Payslip_closed_lock"`);
-  try {
-    return await fn();
-  } finally {
-    await db.$executeRawUnsafe(`ALTER TABLE "Payslip" ENABLE TRIGGER "Payslip_closed_lock"`);
-  }
-}
 
 async function planItemsFor(organizationId: string): Promise<PayrollPlanItemRef[]> {
   const rows = await db.payrollItem.findMany({
@@ -45,6 +36,7 @@ export async function recomputePayslipTotals(organizationId: string, payslipId: 
       rubrique: line.rubrique,
     })),
     planItems,
+    payslip.type,
   );
 
   const unchanged =
@@ -58,8 +50,8 @@ export async function recomputePayslipTotals(organizationId: string, payslipId: 
     Number(payslip.employerCost) === totals.employerCost;
   if (unchanged) return false;
 
-  await withClosedPayslipWrites(payslip.period.status === "CLOSED", async () => {
-    await db.payslip.update({
+  await withClosedPayslipWriteTx(payslip.period.status === "CLOSED", async (tx) => {
+    await tx.payslip.update({
       where: { id: payslip.id },
       data: {
         gross: String(totals.gross),

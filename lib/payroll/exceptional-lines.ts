@@ -1,5 +1,6 @@
 import "server-only";
 import { db } from "@/lib/db";
+import { withClosedPayslipWriteTx } from "@/lib/payroll/closed-writes";
 import {
   exceptionalLineVisibleOnPayslip,
   isCongesReplacedPayslipLine,
@@ -8,18 +9,6 @@ import {
   payrollItemLabelKey,
 } from "@/lib/labels";
 import { recomputePayslipTotals } from "@/lib/payroll/payslip-totals";
-
-async function withClosedPayslipWrites<T>(needed: boolean, fn: () => Promise<T>): Promise<T> {
-  if (!needed) return fn();
-  await db.$executeRawUnsafe(`ALTER TABLE "Payslip" DISABLE TRIGGER "Payslip_closed_lock"`);
-  await db.$executeRawUnsafe(`ALTER TABLE "PayslipLine" DISABLE TRIGGER "PayslipLine_closed_lock"`);
-  try {
-    return await fn();
-  } finally {
-    await db.$executeRawUnsafe(`ALTER TABLE "PayslipLine" ENABLE TRIGGER "PayslipLine_closed_lock"`);
-    await db.$executeRawUnsafe(`ALTER TABLE "Payslip" ENABLE TRIGGER "Payslip_closed_lock"`);
-  }
-}
 
 /**
  * Bulletin de congés shows the Exceptionnelle lines, including a zero amount.
@@ -67,15 +56,15 @@ export async function ensurePayslipExceptionalLines(
 
   if (hiddenIds.length === 0 && missing.length === 0 && replaced.length === 0) return false;
 
-  await withClosedPayslipWrites(payslip.period.status === "CLOSED", async () => {
+  await withClosedPayslipWriteTx(payslip.period.status === "CLOSED", async (tx) => {
     if (hiddenIds.length > 0) {
-      await db.payslipLine.deleteMany({
+      await tx.payslipLine.deleteMany({
         where: { payslipId, organizationId, id: { in: hiddenIds } },
       });
     }
     if (missing.length > 0) {
       let sortOrder = payslip.lines.reduce((max, line) => Math.max(max, line.sortOrder), 0);
-      await db.payslipLine.createMany({
+      await tx.payslipLine.createMany({
         data: missing.map((item) => {
           sortOrder += 1;
           return {
@@ -96,19 +85,19 @@ export async function ensurePayslipExceptionalLines(
     }
     if (replaced.length > 0) {
       const moved = replaced.reduce((sum, line) => sum + Number(line.amount), 0);
-      const lines = await db.payslipLine.findMany({
+      const lines = await tx.payslipLine.findMany({
         where: { payslipId, organizationId },
         select: { id: true, label: true, amount: true },
       });
       const allocation = lines.find((line) => isLeaveAllowancePayslipLine(line));
       if (allocation && moved !== 0) {
         const nextAmount = Number(allocation.amount) + moved;
-        await db.payslipLine.update({
+        await tx.payslipLine.update({
           where: { id: allocation.id },
           data: { amount: String(nextAmount), base: String(nextAmount), rate: null },
         });
       }
-      await db.payslipLine.deleteMany({
+      await tx.payslipLine.deleteMany({
         where: { payslipId, organizationId, id: { in: replaced.map((line) => line.id) } },
       });
     }

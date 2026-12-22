@@ -7,6 +7,7 @@ import {
   resolvePayslipLineCode,
 } from "@nova/payroll-engine";
 import { db } from "@/lib/db";
+import { withClosedPayslipWriteTx } from "@/lib/payroll/closed-writes";
 import {
   rewriteFormulaCode,
   syncPayrollItemToOpenPayslips,
@@ -201,16 +202,6 @@ function firstFreePayslipCode(used: Set<string>): string {
   return String(Date.now()).slice(-10);
 }
 
-async function withClosedPayslipWrites<T>(needed: boolean, fn: () => Promise<T>): Promise<T> {
-  if (!needed) return fn();
-  await db.$executeRawUnsafe(`ALTER TABLE "PayslipLine" DISABLE TRIGGER "PayslipLine_closed_lock"`);
-  try {
-    return await fn();
-  } finally {
-    await db.$executeRawUnsafe(`ALTER TABLE "PayslipLine" ENABLE TRIGGER "PayslipLine_closed_lock"`);
-  }
-}
-
 /** Rewrite bulletin N° codes so they match the company plan de paie ASCII codes. */
 async function remapPayslipLegacyCodes(organizationId: string): Promise<void> {
   const items = await db.payrollItem.findMany({
@@ -261,17 +252,14 @@ async function remapPayslipLegacyCodes(organizationId: string): Promise<void> {
   );
   if (writes.length === 0) return;
 
-  await withClosedPayslipWrites(
-    writes.some((w) => w.closed),
-    async () => {
-      for (const write of writes) {
-        await db.payslipLine.update({
-          where: { id: write.id },
-          data: { code: write.code, formula: write.formula },
-        });
-      }
-    },
-  );
+  await withClosedPayslipWriteTx(writes.some((w) => w.closed), async (tx) => {
+    for (const write of writes) {
+      await tx.payslipLine.update({
+        where: { id: write.id },
+        data: { code: write.code, formula: write.formula },
+      });
+    }
+  });
 }
 
 /**

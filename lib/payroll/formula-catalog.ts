@@ -1,13 +1,18 @@
 import "server-only";
 import { db, INTERACTIVE_TX } from "@/lib/db";
-import { HOURLY_BASE_FORMULA } from "@nova/payroll-engine";
-import { isHourlyBaseSalaryLine, payslipLineIsNonImposable, type PayrollPlanItemRef } from "@/lib/labels";
+import {
+  hourlySalaryCountsInGross,
+  isHourlyBaseSalaryLine,
+  payslipLineIsNonImposable,
+  type PayrollPlanItemRef,
+} from "@/lib/labels";
 import {
   evaluateLineFormula,
   FormulaError,
+  formulaInputsReady,
   moneyString,
   parseDecimalInput,
-  resolveLineFormula,
+  resolvePayslipLineFormula,
 } from "@/lib/payroll/line-formula";
 
 export type LineForFormula = {
@@ -142,6 +147,7 @@ export async function ensurePayslipFormulas(opts: {
     netPay: string | number;
     employerCost: string | number;
   };
+  payslipType?: string;
 }): Promise<Array<LineForFormula & { id: string }>> {
   const prepared = applyFormulasToLines(opts.lines, opts.formulasByCode);
   const dirty = prepared.filter((p) => {
@@ -157,7 +163,7 @@ export async function ensurePayslipFormulas(opts: {
     where: { organizationId: opts.organizationId },
     select: { code: true, label: true, kind: true, taxable: true, cnpsSubject: true, active: true },
   });
-  const nextTotals = totalsFromLines(prepared, planItems);
+  const nextTotals = totalsFromLines(prepared, planItems, opts.payslipType);
   const amountsChanged =
     Number(nextTotals.netPay) !== Number(opts.current.netPay) ||
     Number(nextTotals.gross) !== Number(opts.current.gross);
@@ -212,9 +218,13 @@ export function applyFormulasToLines<T extends LineForFormula>(
   const withFormula = lines.map((line) => {
     const code = line.code.toUpperCase();
     const fromCatalog = formulasByCode.get(code);
-    const formula = isHourlyBaseSalaryLine({ label: line.label ?? "" })
-      ? line.formula?.trim() || HOURLY_BASE_FORMULA
-      : resolveLineFormula(line.formula, line.base, line.rate, fromCatalog);
+    const formula = resolvePayslipLineFormula({
+      formula: line.formula,
+      base: line.base,
+      rate: line.rate,
+      catalogFormula: fromCatalog,
+      hourly: isHourlyBaseSalaryLine({ label: line.label ?? "" }),
+    });
     return { ...line, formula, code: line.code };
   });
 
@@ -230,6 +240,8 @@ export function applyFormulasToLines<T extends LineForFormula>(
     working = working.map((line) => {
       const formula = line.formula?.trim();
       if (!formula) return line;
+      // Keep the stored amount when Base or Taux required by the formula is still empty.
+      if (!formulaInputsReady(formula, line.base, line.rate)) return { ...line, formula };
       const base = parseDecimalInput(line.base) ?? 0;
       const rate = parseDecimalInput(line.rate) ?? 0;
       try {
@@ -284,13 +296,16 @@ function lineIsNonImposable(line: TotalLine, planItems: ReadonlyArray<PayrollPla
 export function totalsFromLines(
   lines: TotalLine[],
   planItems: ReadonlyArray<PayrollPlanItemRef> = [],
+  payslipType?: string | null,
 ) {
   const sum = (section: string, predicate: (line: TotalLine) => boolean = () => true) =>
     lines
       .filter((line) => line.section === section && predicate(line))
       .reduce((acc, line) => acc + Number(line.amount), 0);
   const nonImposable = (line: TotalLine) => lineIsNonImposable(line, planItems);
-  const informational = (line: TotalLine) => Boolean(line.label && isHourlyBaseSalaryLine({ label: line.label }));
+  const informational = (line: TotalLine) =>
+    !hourlySalaryCountsInGross(payslipType) &&
+    Boolean(line.label && isHourlyBaseSalaryLine({ label: line.label }));
   const gross = sum("EARNING", (line) => !nonImposable(line) && !informational(line));
   const nonImposablePay = sum("EARNING", (line) => nonImposable(line) && !informational(line));
   const employeeContributions = sum("EMPLOYEE_CONTRIBUTION");

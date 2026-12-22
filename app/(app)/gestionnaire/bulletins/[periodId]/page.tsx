@@ -16,7 +16,7 @@ import { pathsFor } from "@/lib/auth/app-paths";
 import { requireRoleHome } from "@/lib/auth/role-home";
 import { db } from "@/lib/db";
 import { formatFcfa, periodLabel } from "@/lib/format";
-import { PAYSLIP_TYPES, PERIOD_STATUS } from "@/lib/labels";
+import { PAYSLIP_TYPES, payslipTypeTone, PERIOD_STATUS } from "@/lib/labels";
 import { ensurePeriodNationalContribution } from "@/lib/payroll/national-contribution";
 import { periodBounds } from "@/lib/payroll/service";
 
@@ -25,7 +25,7 @@ export const instant = false;
 
 export const metadata = { title: "Bulletins du cycle" };
 
-const CREATE_TYPES = ["NORMAL", "CONGES", "GRATIFICATION"] as const;
+const CREATE_TYPES = ["NORMAL", "CONGES", "GRATIFICATION", "EMPLOYER"] as const;
 
 export default async function GestionnairePeriodBulletinsPage({
   params,
@@ -57,7 +57,7 @@ export default async function GestionnairePeriodBulletinsPage({
         periodId,
         organizationId: session.organizationId,
         sequence: 0,
-        type: { in: ["NORMAL", "CONGES", "GRATIFICATION"] },
+        type: { in: ["NORMAL", "CONGES", "GRATIFICATION", "EMPLOYER"] },
       },
       include: {
         employee: { select: { id: true, firstName: true, lastName: true, matricule: true } },
@@ -130,8 +130,8 @@ export default async function GestionnairePeriodBulletinsPage({
                 closed
                   ? "Période clôturée : aucun nouveau bulletin."
                   : validated
-                    ? "Période validée : vous pouvez encore créer un bulletin de congés ou de gratification (pas recalculer le normal)."
-                    : `Plusieurs bulletins possibles par salarié (normal, congés, gratification) · société « ${session.organizationName} ».`
+                    ? "Période validée : vous pouvez encore créer un bulletin de congés, de gratification ou Employer (pas recalculer le normal)."
+                    : `Plusieurs bulletins possibles par salarié (normal, congés, gratification, Employer) · société « ${session.organizationName} ».`
               }
             />
             <CardBody>
@@ -175,7 +175,7 @@ export default async function GestionnairePeriodBulletinsPage({
                       })}
                     </Select>
                   </Field>
-                  <Field label="Type de bulletin *" name="payslipType" className="w-56">
+                  <Field label="Type de bulletin *" name="payslipType" className="w-64">
                     <Select
                       id="payslipType"
                       name="payslipType"
@@ -220,7 +220,7 @@ export default async function GestionnairePeriodBulletinsPage({
             <Card className="border-[#e8ecea] bg-white shadow-none">
               <CardHeader
                 title="Bulletins du cycle"
-                description="Un salarié peut avoir plusieurs bulletins (normal, congés, gratification)."
+                description="Un salarié peut avoir plusieurs bulletins (normal, congés, gratification, Employer)."
               />
               <TableWrap>
                 <Table>
@@ -250,7 +250,7 @@ export default async function GestionnairePeriodBulletinsPage({
                           </Link>
                         </Td>
                         <Td>
-                          <Badge tone={p.type === "NORMAL" ? "primary" : p.type === "CONGES" ? "warning" : "success"}>
+                          <Badge tone={payslipTypeTone(p.type)}>
                             {PAYSLIP_TYPES[p.type]}
                           </Badge>
                         </Td>

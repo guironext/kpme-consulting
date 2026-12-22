@@ -11,7 +11,7 @@ import { pathsFor } from "@/lib/auth/app-paths";
 import { requirePagePermission } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { formatDateTime, formatFcfa, periodLabel } from "@/lib/format";
-import { PAYSLIP_TYPES, PERIOD_STATUS } from "@/lib/labels";
+import { PAYSLIP_TYPES, payslipTypeTone, PERIOD_STATUS } from "@/lib/labels";
 import { calculateAction, closePeriodAction, reopenPeriodAction, validatePeriodAction } from "../actions";
 
 /** Auth + DB reads: Instant Navigations would flag every hop under the shell. */
@@ -175,7 +175,7 @@ export default async function PeriodPage({ params }: { params: Promise<{ periodI
                         <span className="ml-2 font-mono text-xs text-muted-foreground">{p.employee.matricule}</span>
                       </Td>
                       <Td>
-                        <Badge tone={p.type === "NORMAL" ? "primary" : p.type === "CONGES" ? "warning" : "success"}>
+                        <Badge tone={payslipTypeTone(p.type)}>
                           {PAYSLIP_TYPES[p.type]}
                         </Badge>
                       </Td>

@@ -1,6 +1,7 @@
 import "server-only";
 import { resolvePayslipSystemCodes, roundFcfa, D } from "@nova/payroll-engine";
 import { db } from "@/lib/db";
+import { withClosedPayslipWriteTx } from "@/lib/payroll/closed-writes";
 import { toIsoDate } from "@/lib/format";
 import { loadRules } from "@/lib/payroll/service";
 import { recomputePayslipTotals } from "@/lib/payroll/payslip-totals";
@@ -36,18 +37,6 @@ export function isCmuRuleCode(code: string): boolean {
 function periodEnd(year: number, month: number): string {
   const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
   return `${year}-${String(month).padStart(2, "0")}-${String(last).padStart(2, "0")}`;
-}
-
-async function withClosedPayslipWrites<T>(needed: boolean, fn: () => Promise<T>): Promise<T> {
-  if (!needed) return fn();
-  await db.$executeRawUnsafe(`ALTER TABLE "Payslip" DISABLE TRIGGER "Payslip_closed_lock"`);
-  await db.$executeRawUnsafe(`ALTER TABLE "PayslipLine" DISABLE TRIGGER "PayslipLine_closed_lock"`);
-  try {
-    return await fn();
-  } finally {
-    await db.$executeRawUnsafe(`ALTER TABLE "PayslipLine" ENABLE TRIGGER "PayslipLine_closed_lock"`);
-    await db.$executeRawUnsafe(`ALTER TABLE "Payslip" ENABLE TRIGGER "Payslip_closed_lock"`);
-  }
 }
 
 /** Every company has the four CMU amounts, including the employee share of a covered dependant. */
@@ -206,8 +195,8 @@ export async function ensurePayslipCmu(organizationId: string, payslipId: string
   const note = beneficiaries > 0 ? `dont ${beneficiaries} ayant(s) droit` : null;
 
   let changed = false;
-  await withClosedPayslipWrites(payslip.period.status === "CLOSED", async () => {
-    const lines = await db.payslipLine.findMany({
+  await withClosedPayslipWriteTx(payslip.period.status === "CLOSED", async (tx) => {
+    const lines = await tx.payslipLine.findMany({
       where: { payslipId, organizationId },
       select: { id: true, code: true, label: true, amount: true, note: true, sortOrder: true },
     });
@@ -229,13 +218,13 @@ export async function ensurePayslipCmu(organizationId: string, payslipId: string
       const keep = matches[0];
       const extra = matches.slice(1);
       if (extra.length > 0) {
-        await db.payslipLine.deleteMany({
+        await tx.payslipLine.deleteMany({
           where: { payslipId, organizationId, id: { in: extra.map((line) => line.id) } },
         });
         changed = true;
       }
       if (!keep) {
-        await db.payslipLine.create({
+        await tx.payslipLine.create({
           data: {
             organizationId,
             payslipId,
@@ -256,7 +245,7 @@ export async function ensurePayslipCmu(organizationId: string, payslipId: string
         new D(keep.amount.toString()).comparedTo(amount) !== 0 ||
         (keep.note ?? null) !== note
       ) {
-        await db.payslipLine.update({
+        await tx.payslipLine.update({
           where: { id: keep.id },
           data: { code, label, amount: amount.toString(), note },
         });

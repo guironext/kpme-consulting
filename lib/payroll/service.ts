@@ -381,7 +381,7 @@ export async function calculatePeriod(
 
   await db.$transaction(
     async (tx) => {
-      // Keep CONGES / GRATIFICATION bulletins; only refresh normal payroll slips.
+      // Keep CONGES / GRATIFICATION / EMPLOYER bulletins; only refresh normal payroll slips.
       await tx.payslip.deleteMany({
         where: { periodId, organizationId: orgId, sequence: 0, type: "NORMAL" },
       });
@@ -447,12 +447,13 @@ export async function calculatePeriod(
   };
 }
 
-export type IssuablePayslipType = "NORMAL" | "CONGES" | "GRATIFICATION";
+export type IssuablePayslipType = "NORMAL" | "CONGES" | "GRATIFICATION" | "EMPLOYER";
 
 const PAYSLIP_NUMBER_SUFFIX: Record<IssuablePayslipType, string> = {
   NORMAL: "",
   CONGES: "-C",
   GRATIFICATION: "-G",
+  EMPLOYER: "-E",
 };
 
 /**
@@ -477,7 +478,7 @@ export async function calculateEmployeePayslip(
   }
   if (period.status === "VALIDATED" && payslipType === "NORMAL") {
     throw new UserError(
-      "La période est validée : dévalidez-la pour recalculer le bulletin normal, ou créez un bulletin de congés / gratification.",
+      "La période est validée : dévalidez-la pour recalculer le bulletin normal, ou créez un bulletin de congés, de gratification ou Employer.",
     );
   }
 
@@ -633,7 +634,7 @@ export async function calculateEmployeePayslip(
   const payslipId = randomUUID();
   const usedCodes = new Set(elements.map((e) => e.itemCode));
   const formulasByCode = await loadDefaultFormulas(orgId);
-  const enrichedLines = applyFormulasToLines(
+  const calculatedLines = applyFormulasToLines(
     result.lines.map((line) => ({
       code: line.code,
       label: line.label,
@@ -647,7 +648,17 @@ export async function calculateEmployeePayslip(
     })),
     formulasByCode,
   );
-  const lineTotals = totalsFromLines(enrichedLines, itemRows);
+  const hourlyItem = await ensureHourlyBaseSalaryItem(orgId);
+  const { employerBulletinLines } = await import("@/lib/payroll/employer-bulletin");
+  const enrichedLines =
+    payslipType === "EMPLOYER"
+      ? employerBulletinLines(
+          calculatedLines,
+          context.contract.monthlyHours == null ? null : String(context.contract.monthlyHours),
+          hourlyItem,
+        )
+      : calculatedLines;
+  const lineTotals = totalsFromLines(enrichedLines, itemRows, payslipType);
 
   const alerts = checkPayslip({
     employeeId: employee.id,
@@ -662,7 +673,9 @@ export async function calculateEmployeePayslip(
       ? "congés"
       : payslipType === "GRATIFICATION"
         ? "gratification"
-        : "normal";
+        : payslipType === "EMPLOYER"
+          ? "Employer"
+          : "normal";
   const number = `${period.year}${String(period.month).padStart(2, "0")}-${employee.matricule}${PAYSLIP_NUMBER_SUFFIX[payslipType]}`;
 
   await db.$transaction(async (tx) => {

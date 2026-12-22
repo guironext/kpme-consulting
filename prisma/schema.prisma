@@ -108,6 +108,7 @@ enum PayslipType {
   NORMAL
   CONGES
   GRATIFICATION
+  EMPLOYER
   RECTIFICATIVE
 }
 
@@ -653,7 +654,7 @@ model PayslipLine {
   code           String
   label          String
   section        LineSection
-  base           Decimal?    @db.Decimal(16, 4)
+  base           Decimal?    @db.Decimal(16, 6)
   rate           Decimal?    @db.Decimal(16, 6)
   amount         Decimal     @db.Decimal(16, 2)
   /// Optional arithmetic formula (BASE, RATE, and other line codes). When set, amount is derived from it.
