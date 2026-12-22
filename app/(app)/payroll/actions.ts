@@ -16,6 +16,7 @@ import {
   calculatePeriod,
   type IssuablePayslipType,
 } from "@/lib/payroll/service";
+import { payslipLineShownOnBulletin } from "@/lib/labels";
 import { syncFormulasAcrossUserCompanies, totalsFromLines } from "@/lib/payroll/formula-catalog";
 import {
   evaluateLineFormula,
@@ -281,6 +282,17 @@ const LINE_SECTIONS_ENUM = z.enum([
   "EMPLOYER_TAX",
 ]);
 
+const PAYSLIP_RUBRIQUE_ENUM = z.enum([
+  "EARNING",
+  "NON_IMPOSABLE",
+  "EXCEPTIONAL",
+  "EMPLOYEE_CONTRIBUTION",
+  "TAX",
+  "DEDUCTION",
+  "EMPLOYER_CONTRIBUTION",
+  "EMPLOYER_TAX",
+]);
+
 const editableLineSchema = z.object({
   id: z.string().min(1),
   code: z
@@ -291,6 +303,7 @@ const editableLineSchema = z.object({
     .regex(/^\d{1,10}$/, "N° ASCII numérique requis (ex. 1000, 1020)."),
   label: z.string().trim().min(1, "Libellé requis.").max(200),
   section: LINE_SECTIONS_ENUM,
+  rubrique: PAYSLIP_RUBRIQUE_ENUM.nullable().optional(),
   base: z.string().optional(),
   rate: z.string().optional(),
   amount: z.string().optional(),
@@ -358,6 +371,7 @@ export async function updatePayslipLines(
       code: string;
       label: string;
       section: z.infer<typeof LINE_SECTIONS_ENUM>;
+      rubrique: string | null;
       base: string | null;
       rate: string | null;
       amount: string;
@@ -401,6 +415,7 @@ export async function updatePayslipLines(
         code: line.code.trim().toUpperCase(),
         label: line.label.trim(),
         section: line.section,
+        rubrique: line.rubrique ?? null,
         base: base === null ? null : String(base),
         rate: rate === null ? null : String(rate),
         amount: moneyString(amount),
@@ -443,7 +458,10 @@ export async function updatePayslipLines(
     }
 
     const deletedIds = payslip.lines
-      .filter((l) => !resolved.some((r) => r.id === l.id))
+      .filter(
+        (l) =>
+          payslipLineShownOnBulletin(l, payslip.type) && !resolved.some((r) => r.id === l.id),
+      )
       .map((l) => l.id);
 
     await db.$transaction(async (tx) => {
@@ -463,12 +481,14 @@ export async function updatePayslipLines(
             code: r.code,
             label: r.label,
             section: r.section,
+            rubrique: r.rubrique,
             base: r.base,
             rate: r.rate,
             amount: r.amount,
             formula: r.formula,
             note: r.note,
             sortOrder: r.sortOrder,
+            manual: true,
           })),
         });
       }
@@ -480,6 +500,7 @@ export async function updatePayslipLines(
             code = data.code,
             label = data.label,
             section = data.section,
+            rubrique = data.rubrique,
             base = data.base,
             rate = data.rate,
             amount = data.amount,
@@ -494,6 +515,7 @@ export async function updatePayslipLines(
                   ${r.code},
                   ${r.label},
                   ${r.section}::"LineSection",
+                  ${r.rubrique},
                   ${r.base}::numeric,
                   ${r.rate}::numeric,
                   ${r.amount}::numeric,
@@ -503,7 +525,7 @@ export async function updatePayslipLines(
                 )`,
               ),
             )}
-          ) AS data(id, code, label, section, base, rate, amount, formula, note, sort_order)
+          ) AS data(id, code, label, section, rubrique, base, rate, amount, formula, note, sort_order)
           WHERE line.id = data.id
             AND line."payslipId" = ${payslip.id}
             AND line."organizationId" = ${orgId}
@@ -521,6 +543,7 @@ export async function updatePayslipLines(
           label: line.label,
           section: line.section,
           amount: line.amount.toString(),
+          rubrique: line.rubrique,
         })),
         planItems,
       );

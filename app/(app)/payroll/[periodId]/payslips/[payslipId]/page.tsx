@@ -14,10 +14,9 @@ import { requirePagePermission } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { formatFcfa, formatNumber, periodLabel, toIsoDate } from "@/lib/format";
 import {
-  exceptionalLineVisibleOnPayslip,
-  isCongesReplacedPayslipLine,
-  isExceptionalPayrollItem,
-  isNonImposablePayslipLine,
+  payslipLineInExceptionalRubrique,
+  payslipLineIsNonImposable,
+  payslipLineShownOnBulletin,
   nonImposableLineVisible,
   LINE_SECTIONS,
   PAYSLIP_TYPES,
@@ -102,6 +101,7 @@ export default async function PayslipPage({
         code: l.code,
         label: l.label,
         section: l.section,
+        rubrique: l.rubrique,
         base: l.base?.toString() ?? null,
         rate: l.rate?.toString() ?? null,
         amount: l.amount.toString(),
@@ -181,19 +181,19 @@ export default async function PayslipPage({
     cnpsSubject: item.cnpsSubject,
     active: item.active,
   }));
-  const isNonImposableLine = (line: { code: string; label: string; section: string }) =>
-    isNonImposablePayslipLine(line, planItems);
+  const isNonImposableLine = (line: { code: string; label: string; section: string; rubrique?: string | null }) =>
+    payslipLineIsNonImposable(line, planItems);
   const visibleNonImposableLines = payslip.lines.filter(
     (line) => isNonImposableLine(line) && nonImposableLineVisible(line.amount.toString()),
   );
-  const isExceptionalLine = (line: { label: string }) => isExceptionalPayrollItem(line);
-  const visibleLines = payslip.lines.filter(
-    (line) =>
-      exceptionalLineVisibleOnPayslip(line, payslip.type) &&
-      !(payslip.type === "CONGES" && isCongesReplacedPayslipLine(line)),
-  );
+  const isExceptionalLine = (line: { label: string; rubrique?: string | null; manual?: boolean | null }) =>
+    payslipLineInExceptionalRubrique(line, payslip.type);
+  const showExceptional =
+    payslip.type === "CONGES" || payslip.lines.some((line) => isExceptionalLine(line));
+  const visibleLines = payslip.lines.filter((line) => payslipLineShownOnBulletin(line, payslip.type));
 
-  const editLines = visibleLines.map((l) => ({
+  // Keep hidden lines in the editor payload so saving an added line cannot delete them.
+  const editLines = payslip.lines.map((l) => ({
     id: l.id,
     code: l.code,
     label: l.label,
@@ -203,6 +203,8 @@ export default async function PayslipPage({
     amount: l.amount.toString(),
     formula: l.formula?.trim() || "",
     note: l.note ?? "",
+    manual: l.manual,
+    rubrique: l.rubrique,
   }));
 
   return (
@@ -324,13 +326,13 @@ export default async function PayslipPage({
                     (l) =>
                       l.section === section &&
                       !isNonImposableLine(l) &&
-                      !(payslip.type === "CONGES" && isExceptionalLine(l)),
+                      !isExceptionalLine(l),
                   );
                   const exceptional =
-                    section === "EARNING" && payslip.type === "CONGES"
+                    section === "EARNING" && showExceptional
                       ? visibleLines.filter(isExceptionalLine)
                       : [];
-                  if (lines.length === 0 && !(section === "EARNING" && payslip.type === "CONGES")) return null;
+                  if (lines.length === 0 && !(section === "EARNING" && showExceptional)) return null;
                   return (
                     <Fragment key={section}>
                       {lines.length > 0 ? (
@@ -356,7 +358,7 @@ export default async function PayslipPage({
                           ))}
                         </SectionRows>
                       ) : null}
-                      {section === "EARNING" && payslip.type === "CONGES" ? (
+                      {section === "EARNING" && showExceptional ? (
                         <SectionRows title="Exceptionnelle">
                           {exceptional.length === 0 ? (
                             <Tr>

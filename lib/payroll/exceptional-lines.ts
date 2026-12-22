@@ -33,7 +33,7 @@ export async function ensurePayslipExceptionalLines(
     where: { id: payslipId, organizationId },
     include: {
       period: { select: { status: true } },
-      lines: { select: { id: true, code: true, label: true, amount: true, sortOrder: true } },
+      lines: { select: { id: true, code: true, label: true, amount: true, sortOrder: true, manual: true, rubrique: true } },
     },
   });
   if (!payslip) return false;
@@ -45,7 +45,7 @@ export async function ensurePayslipExceptionalLines(
   });
 
   const hiddenIds = payslip.lines
-    .filter((line) => !exceptionalLineVisibleOnPayslip(line, payslip.type))
+    .filter((line) => !line.manual && !line.rubrique && !exceptionalLineVisibleOnPayslip(line, payslip.type))
     .map((line) => line.id);
 
   const usedLabels = new Set(payslip.lines.map((line) => payrollItemLabelKey(line.label)));
@@ -61,7 +61,9 @@ export async function ensurePayslipExceptionalLines(
       : [];
 
   const replaced =
-    payslip.type === "CONGES" ? payslip.lines.filter((line) => isCongesReplacedPayslipLine(line)) : [];
+    payslip.type === "CONGES"
+      ? payslip.lines.filter((line) => !line.manual && !line.rubrique && isCongesReplacedPayslipLine(line))
+      : [];
 
   if (hiddenIds.length === 0 && missing.length === 0 && replaced.length === 0) return false;
 

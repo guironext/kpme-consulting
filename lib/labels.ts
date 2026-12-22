@@ -53,6 +53,35 @@ export const LINE_SECTIONS = {
   EMPLOYER_TAX: "Taxes patronales",
 } as const;
 
+/** Rubriques offered in the bulletin Section list, including the display groups. */
+export const PAYSLIP_RUBRIQUE_CHOICES = [
+  { value: "EARNING", label: "Gains" },
+  { value: "NON_IMPOSABLE", label: "Non imposable" },
+  { value: "EXCEPTIONAL", label: "Exceptionnelle" },
+  { value: "EMPLOYEE_CONTRIBUTION", label: "Cotisations salariales" },
+  { value: "TAX", label: "Impôt" },
+  { value: "DEDUCTION", label: "Retenues" },
+  { value: "EMPLOYER_CONTRIBUTION", label: "Cotisations patronales" },
+  { value: "EMPLOYER_TAX", label: "Taxes patronales" },
+] as const;
+
+export type PayslipRubriqueChoice = (typeof PAYSLIP_RUBRIQUE_CHOICES)[number]["value"];
+
+const LINE_SECTION_VALUES = new Set<string>(Object.keys(LINE_SECTIONS));
+
+export function isPayslipRubriqueChoice(value: string): value is PayslipRubriqueChoice {
+  return PAYSLIP_RUBRIQUE_CHOICES.some((choice) => choice.value === value);
+}
+
+export function lineSectionForRubrique(
+  choice: PayslipRubriqueChoice,
+  current: keyof typeof LINE_SECTIONS,
+): keyof typeof LINE_SECTIONS {
+  if (choice === "NON_IMPOSABLE") return current === "EARNING" ? "EARNING" : "DEDUCTION";
+  if (choice === "EXCEPTIONAL") return "EARNING";
+  return choice;
+}
+
 export const ITEM_KIND = { GAIN: "Gain", DEDUCTION: "Retenue" } as const;
 
 /** UI type for plan-de-paie forms (maps to ItemKind + taxable/cnps flags). */
@@ -127,6 +156,70 @@ export function exceptionalLineVisibleOnPayslip(
   if (payslipType === "CONGES") return true;
   if (payslipType === "GRATIFICATION" && isGratificationPayrollItem(line)) return true;
   return false;
+}
+
+/** A line added on the bulletin stays visible for a normal bulletin, a congé, or a gratification. */
+export function payslipLineShownOnBulletin(
+  line: { label: string; manual?: boolean | null; rubrique?: string | null },
+  payslipType: string,
+): boolean {
+  if (line.manual || line.rubrique) return true;
+  return (
+    exceptionalLineVisibleOnPayslip(line, payslipType) &&
+    !(payslipType === "CONGES" && isCongesReplacedPayslipLine(line))
+  );
+}
+
+type RubriqueLine = {
+  code: string;
+  label: string;
+  section?: string;
+  rubrique?: string | null;
+  manual?: boolean | null;
+};
+
+export function payslipLineIsNonImposable(
+  line: RubriqueLine,
+  planItems: ReadonlyArray<PayrollPlanItemRef>,
+): boolean {
+  if (line.rubrique === "NON_IMPOSABLE") return true;
+  if (line.rubrique) return false;
+  return isNonImposablePayslipLine(line, planItems);
+}
+
+export function payslipLineIsExceptional(line: { label: string; rubrique?: string | null }): boolean {
+  if (line.rubrique === "EXCEPTIONAL") return true;
+  if (line.rubrique) return false;
+  return isExceptionalPayrollItem(line);
+}
+
+/** Lines printed under Exceptionnelle. A chosen rubrique wins over the automatic placement. */
+export function payslipLineInExceptionalRubrique(
+  line: { label: string; rubrique?: string | null; manual?: boolean | null },
+  payslipType: string,
+): boolean {
+  if (!payslipLineIsExceptional(line)) return false;
+  if (line.rubrique === "EXCEPTIONAL") return true;
+  if (line.rubrique) return false;
+  if (line.manual) return false;
+  return payslipType === "CONGES";
+}
+
+export function payslipLineSectionChoice(
+  line: RubriqueLine,
+  planItems: ReadonlyArray<PayrollPlanItemRef>,
+  payslipType: string,
+): PayslipRubriqueChoice {
+  if (payslipLineIsNonImposable(line, planItems)) return "NON_IMPOSABLE";
+  if (payslipLineInExceptionalRubrique(line, payslipType)) return "EXCEPTIONAL";
+  if (line.rubrique === "EXCEPTIONAL") return "EXCEPTIONAL";
+  if (line.rubrique && LINE_SECTION_VALUES.has(line.rubrique)) {
+    return line.rubrique as PayslipRubriqueChoice;
+  }
+  if (line.section && LINE_SECTION_VALUES.has(line.section)) {
+    return line.section as PayslipRubriqueChoice;
+  }
+  return "EARNING";
 }
 
 export function payrollItemLabelKey(label: string): string {

@@ -30,7 +30,7 @@ export async function recomputePayslipTotals(organizationId: string, payslipId: 
     where: { id: payslipId, organizationId },
     include: {
       period: { select: { status: true } },
-      lines: { select: { code: true, label: true, section: true, amount: true } },
+      lines: { select: { code: true, label: true, section: true, amount: true, rubrique: true } },
     },
   });
   if (!payslip) return false;
@@ -42,6 +42,7 @@ export async function recomputePayslipTotals(organizationId: string, payslipId: 
       label: line.label,
       section: line.section,
       amount: line.amount.toString(),
+      rubrique: line.rubrique,
     })),
     planItems,
   );

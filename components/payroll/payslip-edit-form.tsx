@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useContext, useMemo, useState } from "react";
+import { Fragment, useContext, useEffect, useMemo, useState } from "react";
 import { Calculator, Plus, Trash2 } from "lucide-react";
 import { updatePayslipLines } from "@/app/(app)/payroll/actions";
 import { ActionForm } from "@/components/ui/action-form";
@@ -19,11 +19,18 @@ import {
 import {
   isExceptionalPayrollItem,
   isHourlyBaseSalaryLine,
-  isNonImposablePayslipLine,
   isNonSoumisePayrollItem,
+  isPayslipRubriqueChoice,
+  lineSectionForRubrique,
   nonImposableLineVisible,
+  payslipLineInExceptionalRubrique,
+  payslipLineIsNonImposable,
+  payslipLineSectionChoice,
+  payslipLineShownOnBulletin,
   LINE_SECTIONS,
+  PAYSLIP_RUBRIQUE_CHOICES,
   type PayrollPlanItemRef,
+  type PayslipRubriqueChoice,
 } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
@@ -48,7 +55,25 @@ export type EditablePayslipLine = {
   amount: string;
   formula: string;
   note: string;
+  manual?: boolean;
+  rubrique?: string | null;
 };
+
+function lineShownInEditor(line: EditablePayslipLine, payslipType: string): boolean {
+  if (line.manual || line.id.startsWith("new:")) return true;
+  return payslipLineShownOnBulletin(line, payslipType);
+}
+
+/** A line added with « Ajouter une ligne » stays in its section, even at amount 0. */
+function addedBulletinLine(
+  line: EditablePayslipLine,
+  planItems: ReadonlyArray<PayrollPlanItemRef>,
+  nonImposableIds: ReadonlySet<string>,
+): boolean {
+  if (nonImposableIds.has(line.id)) return false;
+  if (!line.manual && !line.id.startsWith("new:")) return false;
+  return !payslipLineIsNonImposable(line, planItems);
+}
 
 let tempSeq = 0;
 function newLineId() {
@@ -56,8 +81,10 @@ function newLineId() {
   return `new:${Date.now()}-${tempSeq}`;
 }
 
-function nextAsciiCode(lines: Array<{ code: string }>): string {
-  const used = new Set(lines.map((l) => l.code.trim()).filter(Boolean));
+function nextAsciiCode(lines: Array<{ code: string }>, planItems: Array<{ code: string }> = []): string {
+  const used = new Set(
+    [...lines.map((l) => l.code.trim()), ...planItems.map((item) => item.code.trim())].filter(Boolean),
+  );
   for (let n = 9000; n <= 9999; n += 1) {
     const code = String(n);
     if (!used.has(code)) return code;
@@ -151,7 +178,7 @@ function lineStaysNonImposable(
   planItems: ReadonlyArray<PayrollPlanItemRef>,
   addedIds: ReadonlySet<string>,
 ): boolean {
-  if (isNonImposablePayslipLine(line, planItems)) return true;
+  if (payslipLineIsNonImposable(line, planItems)) return true;
   if (!addedIds.has(line.id)) return false;
   const planItem = planItems.find((item) => item.code === line.code.trim());
   return !(planItem && !isNonSoumisePayrollItem(planItem));
@@ -187,6 +214,18 @@ export function PayslipEditForm({
   const [errors, setErrors] = useState<Record<string, string>>(boot.errors);
   const [amountFocusId, setAmountFocusId] = useState<string | null>(null);
   const [nonImposableIds, setNonImposableIds] = useState<Set<string>>(() => new Set());
+  const [revealId, setRevealId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!revealId) return;
+    const row = document.getElementById(`payslip-line-${revealId}`);
+    row?.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (!row) return;
+    const label = row.querySelector<HTMLInputElement>('input[aria-label="Libellé"]');
+    label?.focus();
+    label?.select();
+    setRevealId(null);
+  }, [revealId, lines]);
 
   const payload = useMemo(() => {
     const isNonImposable = (line: EditablePayslipLine) =>
@@ -195,20 +234,33 @@ export function PayslipEditForm({
       ...ORDER.flatMap((section) =>
         lines.filter(
           (line) =>
+            lineShownInEditor(line, payslipType) &&
             line.section === section &&
-            !isNonImposable(line) &&
-            !(payslipType === "CONGES" && isExceptionalPayrollItem(line)),
+            (!isNonImposable(line) || addedBulletinLine(line, planItems, nonImposableIds)) &&
+            !payslipLineInExceptionalRubrique(line, payslipType),
         ),
       ),
-      ...(payslipType === "CONGES" ? lines.filter((line) => isExceptionalPayrollItem(line)) : []),
-      ...lines.filter(isNonImposable),
+      ...lines.filter(
+        (line) => lineShownInEditor(line, payslipType) && payslipLineInExceptionalRubrique(line, payslipType),
+      ),
+      ...lines.filter(
+        (line) =>
+          lineShownInEditor(line, payslipType) &&
+          isNonImposable(line) &&
+          !addedBulletinLine(line, planItems, nonImposableIds),
+      ),
     ];
+    const seen = new Set(ordered.map((line) => line.id));
+    for (const line of lines) {
+      if (!seen.has(line.id)) ordered.push(line);
+    }
     return JSON.stringify({
       lines: ordered.map((l) => ({
         id: l.id,
         code: l.code,
         label: l.label,
         section: l.section,
+        rubrique: l.rubrique ?? null,
         base: l.base,
         rate: l.rate,
         amount: l.amount,
@@ -284,11 +336,12 @@ export function PayslipEditForm({
   }
 
   function addLine(section: Section) {
+    const id = newLineId();
     setLines((prev) => [
       ...prev,
       {
-        id: newLineId(),
-        code: nextAsciiCode(prev),
+        id,
+        code: nextAsciiCode(prev, planItems),
         label: "Nouvelle ligne",
         section,
         base: "",
@@ -296,11 +349,14 @@ export function PayslipEditForm({
         amount: "0",
         formula: "",
         note: "",
+        manual: true,
       },
     ]);
+    setRevealId(id);
   }
 
   function addExceptionalLine() {
+    const id = newLineId();
     setLines((prev) => {
       const used = new Set(prev.map((line) => line.code.trim()));
       const planItem = planItems.find(
@@ -312,8 +368,8 @@ export function PayslipEditForm({
       return [
         ...prev,
         {
-          id: newLineId(),
-          code: planItem?.code ?? nextAsciiCode(prev),
+          id,
+          code: planItem?.code ?? nextAsciiCode(prev, planItems),
           label: planItem?.label ?? "Gratification",
           section: "EARNING",
           base: "",
@@ -321,9 +377,11 @@ export function PayslipEditForm({
           amount: "0",
           formula: "",
           note: "",
+          manual: true,
         },
       ];
     });
+    setRevealId(id);
   }
 
   function addNonImposableLine() {
@@ -336,6 +394,7 @@ export function PayslipEditForm({
     if (hidden) {
       setNonImposableIds((prev) => new Set(prev).add(hidden.id));
       setAmountFocusId(hidden.id);
+      setRevealId(hidden.id);
       return;
     }
     const id = newLineId();
@@ -351,7 +410,7 @@ export function PayslipEditForm({
         ...prev,
         {
           id,
-          code: planItem?.code ?? nextAsciiCode(prev),
+          code: planItem?.code ?? nextAsciiCode(prev, planItems),
           label: planItem?.label ?? "Nouvelle ligne",
           section: planItem?.kind === "DEDUCTION" ? "DEDUCTION" : "EARNING",
           base: "",
@@ -364,6 +423,25 @@ export function PayslipEditForm({
     });
     setNonImposableIds((prev) => new Set(prev).add(id));
     setAmountFocusId(id);
+    setRevealId(id);
+  }
+
+  function setRubrique(id: string, choice: PayslipRubriqueChoice) {
+    setLines((prev) =>
+      prev.map((line) =>
+        line.id === id
+          ? { ...line, rubrique: choice, section: lineSectionForRubrique(choice, line.section) }
+          : line,
+      ),
+    );
+    setNonImposableIds((prev) => {
+      const next = new Set(prev);
+      if (choice === "NON_IMPOSABLE") next.add(id);
+      else next.delete(id);
+      return next;
+    });
+    if (choice === "NON_IMPOSABLE") setAmountFocusId(id);
+    setRevealId(id);
   }
 
   function removeLine(id: string) {
@@ -393,6 +471,7 @@ export function PayslipEditForm({
         amountFocusId={amountFocusId}
         setAmountFocusId={setAmountFocusId}
         patchLine={patchLine}
+        setRubrique={setRubrique}
         applyFormula={applyFormula}
         applyAllFormulas={applyAllFormulas}
         removeLine={removeLine}
@@ -413,6 +492,7 @@ function PayslipEditFormFields({
   amountFocusId,
   setAmountFocusId,
   patchLine,
+  setRubrique,
   applyFormula,
   applyAllFormulas,
   removeLine,
@@ -428,6 +508,7 @@ function PayslipEditFormFields({
   amountFocusId: string | null;
   setAmountFocusId: (id: string | null) => void;
   patchLine: (id: string, patch: Partial<EditablePayslipLine>, opts?: { apply?: boolean }) => void;
+  setRubrique: (id: string, choice: PayslipRubriqueChoice) => void;
   applyFormula: (id: string) => void;
   applyAllFormulas: () => void;
   removeLine: (id: string) => void;
@@ -441,11 +522,19 @@ function PayslipEditFormFields({
     lines.forEach((l, i) => map.set(l.id, i));
     return map;
   }, [lines]);
-
   function serverError(lineId: string, field: string): string | undefined {
     const index = lineIndexById.get(lineId);
     if (index === undefined) return undefined;
     return fieldErrors[`lines.${index}.${field}`]?.[0];
+  }
+
+  function codeError(line: EditablePayslipLine): string | undefined {
+    const server = serverError(line.id, "code");
+    if (server) return server;
+    const code = line.code.trim();
+    if (!code) return undefined;
+    const taken = lines.some((other) => other.id !== line.id && other.code.trim() === code);
+    return taken ? "Ce N° est déjà utilisé sur le bulletin." : undefined;
   }
 
   function lineHasServerError(lineId: string): boolean {
@@ -487,9 +576,11 @@ function PayslipEditFormFields({
             {ORDER.map((section) => {
               const sectionLines = lines.filter(
                 (l) =>
+                  lineShownInEditor(l, payslipType) &&
                   l.section === section &&
-                  !lineStaysNonImposable(l, planItems, nonImposableIds) &&
-                  !(payslipType === "CONGES" && isExceptionalPayrollItem(l)),
+                  (!lineStaysNonImposable(l, planItems, nonImposableIds) ||
+                    addedBulletinLine(l, planItems, nonImposableIds)) &&
+                  !payslipLineInExceptionalRubrique(l, payslipType),
               );
               const muted = section.startsWith("EMPLOYER");
               return (
@@ -512,22 +603,27 @@ function PayslipEditFormFields({
                           line={l}
                           muted={muted}
                           canDelete={lines.length > 1}
-                          codeErr={serverError(l.id, "code")}
+                          codeErr={codeError(l)}
                           labelErr={serverError(l.id, "label")}
-                          lineInvalid={lineHasServerError(l.id) || Boolean(errors[l.id])}
+                          lineInvalid={lineHasServerError(l.id) || Boolean(errors[l.id]) || Boolean(codeError(l))}
                           formulaError={errors[l.id]}
                           amountFocused={amountFocusId === l.id}
                           setAmountFocusId={setAmountFocusId}
                           patchLine={patchLine}
+                          setRubrique={setRubrique}
+                          planItems={planItems}
+                          payslipType={payslipType}
                           applyFormula={applyFormula}
                           removeLine={removeLine}
                         />
                       ))
                     )}
                   </SectionBlock>
-                  {section === "EARNING" && payslipType === "CONGES" ? (
+                  {section === "EARNING" &&
+                  (payslipType === "CONGES" ||
+                    lines.some((l) => payslipLineInExceptionalRubrique(l, payslipType))) ? (
                     <SectionBlock title="Exceptionnelle" onAdd={addExceptionalLine}>
-                      {lines.filter((l) => isExceptionalPayrollItem(l)).length === 0 ? (
+                      {lines.filter((l) => lineShownInEditor(l, payslipType) && payslipLineInExceptionalRubrique(l, payslipType)).length === 0 ? (
                         <Tr>
                           <Td colSpan={9} className="text-sm text-muted-foreground">
                             Aucune ligne — ajoutez-en une ci-dessous.
@@ -535,19 +631,22 @@ function PayslipEditFormFields({
                         </Tr>
                       ) : (
                         lines
-                          .filter((l) => isExceptionalPayrollItem(l))
+                          .filter((l) => lineShownInEditor(l, payslipType) && payslipLineInExceptionalRubrique(l, payslipType))
                           .map((l) => (
                             <PayslipLineEditorRow
                               key={l.id}
                               line={l}
                               canDelete={lines.length > 1}
-                              codeErr={serverError(l.id, "code")}
+                              codeErr={codeError(l)}
                               labelErr={serverError(l.id, "label")}
-                              lineInvalid={lineHasServerError(l.id) || Boolean(errors[l.id])}
+                              lineInvalid={lineHasServerError(l.id) || Boolean(errors[l.id]) || Boolean(codeError(l))}
                               formulaError={errors[l.id]}
                               amountFocused={amountFocusId === l.id}
                               setAmountFocusId={setAmountFocusId}
                               patchLine={patchLine}
+                              setRubrique={setRubrique}
+                              planItems={planItems}
+                              payslipType={payslipType}
                               applyFormula={applyFormula}
                               removeLine={removeLine}
                             />
@@ -559,8 +658,11 @@ function PayslipEditFormFields({
               );
             })}
             {(() => {
-              const nonImposableLines = lines.filter((l) =>
-                nonImposableLineShown(l, planItems, nonImposableIds, amountFocusId),
+              const nonImposableLines = lines.filter(
+                (l) =>
+                  lineShownInEditor(l, payslipType) &&
+                  !addedBulletinLine(l, planItems, nonImposableIds) &&
+                  nonImposableLineShown(l, planItems, nonImposableIds, amountFocusId),
               );
               return (
                 <SectionBlock title="Non imposable" onAdd={addNonImposableLine}>
@@ -576,13 +678,16 @@ function PayslipEditFormFields({
                         key={l.id}
                         line={l}
                         canDelete={lines.length > 1}
-                        codeErr={serverError(l.id, "code")}
+                        codeErr={codeError(l)}
                         labelErr={serverError(l.id, "label")}
-                        lineInvalid={lineHasServerError(l.id) || Boolean(errors[l.id])}
+                        lineInvalid={lineHasServerError(l.id) || Boolean(errors[l.id]) || Boolean(codeError(l))}
                         formulaError={errors[l.id]}
                         amountFocused={amountFocusId === l.id}
                         setAmountFocusId={setAmountFocusId}
                         patchLine={patchLine}
+                        setRubrique={setRubrique}
+                        planItems={planItems}
+                        payslipType={payslipType}
                         applyFormula={applyFormula}
                         removeLine={removeLine}
                       />
@@ -653,6 +758,9 @@ function PayslipLineEditorRow({
   amountFocused,
   setAmountFocusId,
   patchLine,
+  setRubrique,
+  planItems,
+  payslipType,
   applyFormula,
   removeLine,
 }: {
@@ -666,12 +774,16 @@ function PayslipLineEditorRow({
   amountFocused: boolean;
   setAmountFocusId: (id: string | null) => void;
   patchLine: (id: string, patch: Partial<EditablePayslipLine>, opts?: { apply?: boolean }) => void;
+  setRubrique: (id: string, choice: PayslipRubriqueChoice) => void;
+  planItems: PayrollPlanItemRef[];
+  payslipType: string;
   applyFormula: (id: string) => void;
   removeLine: (id: string) => void;
 }) {
   const hasFormula = Boolean(l.formula.trim());
   return (
     <Tr
+      id={`payslip-line-${l.id}`}
       className={cn(
         muted && !lineInvalid && "text-muted-foreground",
         lineInvalid && "bg-destructive/15 ring-1 ring-inset ring-destructive/40",
@@ -689,9 +801,10 @@ function PayslipLineEditorRow({
           spellCheck={false}
           aria-label={`N° ${l.label}`}
           aria-invalid={Boolean(codeErr) || undefined}
-          title="Code ASCII numérique (ex. 1000, 1020)"
+          title="Tapez le code ASCII du plan de paie (ex. 1000, 1020)"
+          placeholder="1000"
           className={cn(
-            "h-9 w-28 font-mono text-xs uppercase",
+            "h-9 w-28 font-mono text-xs",
             codeErr && "border-destructive focus-visible:outline-destructive",
           )}
         />
@@ -720,14 +833,17 @@ function PayslipLineEditorRow({
       </Td>
       <Td>
         <Select
-          value={l.section}
-          onChange={(e) => patchLine(l.id, { section: e.target.value as Section })}
+          value={payslipLineSectionChoice(l, planItems, payslipType)}
+          onChange={(e) => {
+            const choice = e.target.value;
+            if (isPayslipRubriqueChoice(choice)) setRubrique(l.id, choice);
+          }}
           aria-label="Section"
-          className="h-9 min-w-[9rem]"
+          className="h-9 min-w-[12rem]"
         >
-          {ORDER.map((s) => (
-            <option key={s} value={s}>
-              {LINE_SECTIONS[s]}
+          {PAYSLIP_RUBRIQUE_CHOICES.map((choice) => (
+            <option key={choice.value} value={choice.value}>
+              {choice.label}
             </option>
           ))}
         </Select>

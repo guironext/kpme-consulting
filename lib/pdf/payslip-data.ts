@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
-import { exceptionalLineVisibleOnPayslip, isCongesReplacedPayslipLine, isExceptionalPayrollItem, isNonImposablePayslipLine, type PayrollPlanItemRef } from "@/lib/labels";
+import { payslipLineInExceptionalRubrique, payslipLineIsNonImposable, payslipLineShownOnBulletin, type PayrollPlanItemRef } from "@/lib/labels";
 import { ensurePayslipExceptionalLines } from "@/lib/payroll/exceptional-lines";
 import { loadLeaveCounterBook } from "@/lib/payroll/leave-counters";
 import { ensurePayslipNationalContribution } from "@/lib/payroll/national-contribution";
@@ -169,7 +169,7 @@ export async function loadPayslipsForPdf(where: Prisma.PayslipWhereInput, organi
     const paymentLabel =
       live?.bankName || snapshot.bankName || snapshot.ibanLast4 || live?.ibanLast4
         ? "par Virement"
-        : "par Espèces";
+        : "";
 
     const monthHours = "173.33";
     const monthsCount = ytd.length || 1;
@@ -235,8 +235,7 @@ function toPdfData(
     paymentLabel,
     employee,
     lines: p.lines
-      .filter((l) => exceptionalLineVisibleOnPayslip(l, p.type))
-      .filter((l) => p.type !== "CONGES" || !isCongesReplacedPayslipLine(l))
+      .filter((l) => payslipLineShownOnBulletin(l, p.type))
       .map((l) => ({
         code: l.code,
         label: l.label,
@@ -245,11 +244,8 @@ function toPdfData(
         rate: l.rate?.toString() ?? null,
         amount: l.amount.toString(),
         note: l.note,
-        nonImposable: isNonImposablePayslipLine(
-          { code: l.code, label: l.label, section: l.section },
-          planItems,
-        ),
-        exceptional: p.type === "CONGES" && isExceptionalPayrollItem(l),
+        nonImposable: payslipLineIsNonImposable(l, planItems),
+        exceptional: p.type === "CONGES" && payslipLineInExceptionalRubrique(l, p.type),
       })),
     totals: {
       gross: p.gross.toString(),

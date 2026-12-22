@@ -20,8 +20,8 @@ import { requireSession } from "@/lib/auth/session";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { loadEmployeeFormOptions } from "@/lib/employees/options";
-import { formatDate } from "@/lib/format";
-import { EMPLOYEE_STATUS } from "@/lib/labels";
+import { formatDate, periodLabel } from "@/lib/format";
+import { EMPLOYEE_STATUS, PAYSLIP_TYPES } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import type { Prisma } from "@/generated/prisma/client";
 
@@ -34,6 +34,72 @@ function initials(lastName: string, firstName: string) {
   return `${lastName.charAt(0)}${firstName.charAt(0)}`.toUpperCase();
 }
 
+const BULLETIN_ORDER = ["NORMAL", "CONGES", "GRATIFICATION"] as const;
+
+const BULLETIN_SHORT: Record<(typeof BULLETIN_ORDER)[number], string> = {
+  NORMAL: "Normal",
+  CONGES: "Congé",
+  GRATIFICATION: "Gratification",
+};
+
+type EmployeeBulletin = {
+  id: string;
+  type: (typeof BULLETIN_ORDER)[number];
+  periodId: string;
+  year: number;
+  month: number;
+};
+
+function EmployeeBulletins({
+  slips,
+  payrollBase,
+}: {
+  slips: EmployeeBulletin[];
+  payrollBase: string;
+}) {
+  const periods = bulletinsByPeriod(slips);
+  if (periods.length === 0) {
+    return <span className="text-xs text-[#5b6b64]">Aucun bulletin</span>;
+  }
+  return (
+    <div className="flex min-w-44 flex-col gap-2">
+      {periods.map((period) => (
+        <div key={period.periodId}>
+          <p className="text-xs text-[#5b6b64]">{periodLabel(period.year, period.month)}</p>
+          <div className="mt-1 flex flex-wrap gap-1">
+            {period.slips.map((slip) => (
+              <Link
+                key={slip.id}
+                href={`${payrollBase}/${slip.periodId}/payslips/${slip.id}`}
+                title={PAYSLIP_TYPES[slip.type]}
+              >
+                <Badge
+                  tone={slip.type === "NORMAL" ? "primary" : slip.type === "CONGES" ? "warning" : "success"}
+                >
+                  {BULLETIN_SHORT[slip.type]}
+                </Badge>
+              </Link>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function bulletinsByPeriod(slips: EmployeeBulletin[]) {
+  const periods: Array<{ periodId: string; year: number; month: number; slips: EmployeeBulletin[] }> = [];
+  for (const slip of slips) {
+    const current = periods.find((period) => period.periodId === slip.periodId);
+    if (current) current.slips.push(slip);
+    else periods.push({ periodId: slip.periodId, year: slip.year, month: slip.month, slips: [slip] });
+  }
+  for (const period of periods) {
+    period.slips.sort((a, b) => BULLETIN_ORDER.indexOf(a.type) - BULLETIN_ORDER.indexOf(b.type));
+  }
+  return periods;
+}
+
 export default async function EmployeesPage({
   searchParams,
 }: {
@@ -44,7 +110,9 @@ export default async function EmployeesPage({
   if (!has("employee:read") && !has("employee:read:team")) redirect("/forbidden");
   const teamOnly = !has("employee:read");
   const canWrite = has("employee:write");
+  const canSeePayslips = has("payroll:read");
   const base = pathsFor(session.role).employees;
+  const payrollBase = pathsFor(session.role).payroll;
 
   const { q, status, nouveau } = await searchParams;
   const openNewEmployee = canWrite && nouveau === "1";
@@ -77,6 +145,39 @@ export default async function EmployeesPage({
     db.employee.count({ where: { ...baseOrgWhere, status: "SUSPENDED" } }),
     db.employee.count({ where: { ...baseOrgWhere, status: "LEFT" } }),
   ]);
+
+  const payslipRows =
+    canSeePayslips && employees.length > 0
+      ? await db.payslip.findMany({
+          where: {
+            organizationId: session.organizationId,
+            employeeId: { in: employees.map((employee) => employee.id) },
+            sequence: 0,
+            type: { in: [...BULLETIN_ORDER] },
+          },
+          select: {
+            id: true,
+            type: true,
+            employeeId: true,
+            periodId: true,
+            period: { select: { year: true, month: true } },
+          },
+          orderBy: [{ period: { year: "desc" } }, { period: { month: "desc" } }, { type: "asc" }],
+        })
+      : [];
+  const bulletinsByEmployee = new Map<string, EmployeeBulletin[]>();
+  for (const slip of payslipRows) {
+    if (slip.type !== "NORMAL" && slip.type !== "CONGES" && slip.type !== "GRATIFICATION") continue;
+    const list = bulletinsByEmployee.get(slip.employeeId) ?? [];
+    list.push({
+      id: slip.id,
+      type: slip.type,
+      periodId: slip.periodId,
+      year: slip.period.year,
+      month: slip.period.month,
+    });
+    bulletinsByEmployee.set(slip.employeeId, list);
+  }
 
   const canCreate = canWrite && formOptions;
   const newEmployee = canCreate ? (
@@ -204,6 +305,7 @@ export default async function EmployeesPage({
                     <Th className="hidden bg-[#f7faf8] text-[#5b6b64] md:table-cell">Service</Th>
                     <Th className="hidden bg-[#f7faf8] text-[#5b6b64] sm:table-cell">Embauche</Th>
                     <Th className="bg-[#f7faf8] text-[#5b6b64]">Statut</Th>
+                    {canSeePayslips ? <Th className="bg-[#f7faf8] text-[#5b6b64]">Bulletins</Th> : null}
                     {canWrite ? <Th className="w-24 bg-[#f7faf8] text-right text-[#5b6b64]">Action</Th> : null}
                   </tr>
                 </thead>
@@ -245,6 +347,14 @@ export default async function EmployeesPage({
                       <Td className="border-[#eef1ef]">
                         <Badge tone={EMPLOYEE_STATUS[e.status].tone}>{EMPLOYEE_STATUS[e.status].label}</Badge>
                       </Td>
+                      {canSeePayslips ? (
+                        <Td className="border-[#eef1ef]">
+                          <EmployeeBulletins
+                            slips={bulletinsByEmployee.get(e.id) ?? []}
+                            payrollBase={payrollBase}
+                          />
+                        </Td>
+                      ) : null}
                       {canWrite ? (
                         <Td className="border-[#eef1ef] text-right">
                           <div className="inline-flex items-center justify-end gap-0.5">

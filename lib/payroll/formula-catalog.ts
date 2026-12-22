@@ -1,7 +1,7 @@
 import "server-only";
 import { db, INTERACTIVE_TX } from "@/lib/db";
 import { HOURLY_BASE_FORMULA } from "@nova/payroll-engine";
-import { isHourlyBaseSalaryLine, isNonImposablePayslipLine, type PayrollPlanItemRef } from "@/lib/labels";
+import { isHourlyBaseSalaryLine, payslipLineIsNonImposable, type PayrollPlanItemRef } from "@/lib/labels";
 import {
   evaluateLineFormula,
   FormulaError,
@@ -14,6 +14,7 @@ export type LineForFormula = {
   code: string;
   label?: string;
   section: string;
+  rubrique?: string | null;
   base: string | null;
   rate: string | null;
   amount: string;
@@ -264,12 +265,13 @@ type TotalLine = {
   amount: string | number;
   code?: string;
   label?: string;
+  rubrique?: string | null;
 };
 
 function lineIsNonImposable(line: TotalLine, planItems: ReadonlyArray<PayrollPlanItemRef>): boolean {
   if (!line.code || !line.label) return false;
-  return isNonImposablePayslipLine(
-    { code: line.code, label: line.label, section: line.section },
+  return payslipLineIsNonImposable(
+    { code: line.code, label: line.label, section: line.section, rubrique: line.rubrique },
     planItems,
   );
 }

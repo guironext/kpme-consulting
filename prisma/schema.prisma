@@ -660,6 +660,10 @@ model PayslipLine {
   formula        String?
   note           String?
   sortOrder      Int
+  /// Line added by a gestionnaire on the bulletin. It stays visible on every bulletin type.
+  manual         Boolean     @default(false)
+  /// Rubrique chosen on the bulletin, including Non imposable and Exceptionnelle. Empty keeps the automatic placement.
+  rubrique       String?
   payslip        Payslip     @relation(fields: [payslipId], references: [id], onDelete: Cascade)
 
   @@index([payslipId])

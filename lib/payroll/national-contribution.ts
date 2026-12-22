@@ -175,7 +175,7 @@ export async function ensurePayslipNationalContribution(
 
       const lines = await tx.payslipLine.findMany({
         where: { payslipId, organizationId },
-        select: { code: true, label: true, section: true, amount: true },
+        select: { code: true, label: true, section: true, amount: true, rubrique: true },
       });
       const planItems = await tx.payrollItem.findMany({
         where: { organizationId },
@@ -187,6 +187,7 @@ export async function ensurePayslipNationalContribution(
           label: line.label,
           section: line.section,
           amount: line.amount.toString(),
+          rubrique: line.rubrique,
         })),
         planItems,
       );

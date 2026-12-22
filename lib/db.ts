@@ -8,7 +8,7 @@ import { PrismaClient } from "@/generated/prisma/client";
  * PrismaClient singleton would otherwise keep serving from an old data model.
  * Also bump after connection-pool behaviour changes so `next dev` drops the old Pool.
  */
-const PRISMA_SCHEMA_VERSION = 12;
+const PRISMA_SCHEMA_VERSION = 14;
 
 const globalForPrisma = globalThis as unknown as {
   prisma?: PrismaClient;
@@ -85,7 +85,9 @@ function isStaleClient(client: PrismaClient): boolean {
   const payrollItemFields = modelFieldNames(client, "PayrollItem");
   if (payrollItemFields != null && !payrollItemFields.has("defaultFormula")) return true;
   const payslipLineFields = modelFieldNames(client, "PayslipLine");
-  return payslipLineFields != null && !payslipLineFields.has("formula");
+  if (payslipLineFields != null && !payslipLineFields.has("formula")) return true;
+  if (payslipLineFields != null && !payslipLineFields.has("manual")) return true;
+  return payslipLineFields != null && !payslipLineFields.has("rubrique");
 }
 
 function getClient(): PrismaClient {

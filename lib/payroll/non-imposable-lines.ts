@@ -1,7 +1,7 @@
 import "server-only";
 import { db, INTERACTIVE_TX } from "@/lib/db";
 import {
-  isNonImposablePayslipLine,
+  payslipLineIsNonImposable,
   isNonSoumisePayrollItem,
   payrollItemLabelKey,
   type PayrollPlanItemRef,
@@ -33,6 +33,7 @@ type ExistingLine = {
   code: string;
   label: string;
   section: string;
+  rubrique?: string | null;
 };
 
 function warningsOf(value: unknown): Array<{ code: string; message: string }> {
@@ -61,7 +62,7 @@ export function missingNonImposableLines(
   const usedCodes = new Set(existing.map((line) => line.code.trim()));
   const usedLabels = new Set(
     existing
-      .filter((line) => isNonImposablePayslipLine(line, planItems))
+      .filter((line) => payslipLineIsNonImposable(line, planItems))
       .map((line) => payrollItemLabelKey(line.label))
       .filter(Boolean),
   );

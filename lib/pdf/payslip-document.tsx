@@ -584,7 +584,8 @@ function PayslipPage({ data }: { data: PayslipPdfData }) {
             Période du {shortDate(data.period.start)} au {shortDate(data.period.end)}
           </Text>
           <Text style={s.periodLine}>
-            Paiement le {shortDate(data.period.end)} {data.paymentLabel}
+            Paiement le {shortDate(data.period.end)}
+            {data.paymentLabel ? ` ${data.paymentLabel}` : ""}
           </Text>
           {data.provisional ? <Text style={s.provisional}>PROVISOIRE — NON VALIDÉ</Text> : null}
         </View>
