@@ -201,8 +201,10 @@ async function renderPayslipPage(params: Promise<{ periodId: string; payslipId: 
     payslip.type === "CONGES" || payslip.lines.some((line) => isExceptionalLine(line));
   const visibleLines = payslip.lines.filter((line) => payslipLineShownOnBulletin(line, payslip.type));
   const salaryLine =
-    payslip.lines.find((line) => line.section === "EARNING" && isBaseSalaryPayslipLine(line)) ??
-    payslip.lines.find((line) => line.section === "EARNING" && isHourlyBaseSalaryLine(line));
+    payslip.type === "GRATIFICATION"
+      ? undefined
+      : (payslip.lines.find((line) => line.section === "EARNING" && isBaseSalaryPayslipLine(line)) ??
+        payslip.lines.find((line) => line.section === "EARNING" && isHourlyBaseSalaryLine(line)));
 
   // Keep hidden lines in the editor payload so saving an added line cannot delete them.
   const editLines = payslip.lines.map((l) => ({
@@ -229,13 +231,19 @@ async function renderPayslipPage(params: Promise<{ periodId: string; payslipId: 
               ? "Bulletin de paie - Congé"
               : payslip.type === "EMPLOYER"
                 ? "Bulletin Employer"
-                : `Bulletin ${periodLabel(payslip.period.year, payslip.period.month)}`}
-            {payslip.type === "CONGES" || payslip.type === "EMPLOYER"
+                : payslip.type === "GRATIFICATION"
+                  ? "BULLETIN DE PAIE- Gratification"
+                  : `Bulletin ${periodLabel(payslip.period.year, payslip.period.month)}`}
+            {payslip.type === "CONGES" || payslip.type === "EMPLOYER" || payslip.type === "GRATIFICATION"
               ? ` · ${periodLabel(payslip.period.year, payslip.period.month)}`
               : ""}{" "}
             · matricule {snapshot.matricule}
             <Badge tone={payslipTypeTone(payslip.type)}>
-              {payslip.type === "CONGES" ? "Bulletin de paie - Congé" : PAYSLIP_TYPES[payslip.type]}
+              {payslip.type === "CONGES"
+                ? "Bulletin de paie - Congé"
+                : payslip.type === "GRATIFICATION"
+                  ? "BULLETIN DE PAIE- Gratification"
+                  : PAYSLIP_TYPES[payslip.type]}
             </Badge>
             {snapshot.position ? <Badge>{snapshot.position}</Badge> : null}
             <Badge tone={PERIOD_STATUS[payslip.period.status].tone}>

@@ -3,7 +3,13 @@ import { db, withDbRetry } from "@/lib/db";
 import { ensureAsciiPayrollItemCodes } from "@/lib/payroll/ascii-item-codes";
 import { ensureNationalContributionRule, ensurePayslipNationalContribution } from "@/lib/payroll/national-contribution";
 import { ensureExceptionalPayrollItems } from "@/lib/payroll/exceptional-items";
-import { ensurePayslipExceptionalLines } from "@/lib/payroll/exceptional-lines";
+import {
+  ensureGratificationBulletinLines,
+  ensureGratificationBulletinsForAllOrganizations,
+  ensurePayslipExceptionalLines,
+  removeCongesGratificationForAllOrganizations,
+  removeCongesGratificationLines,
+} from "@/lib/payroll/exceptional-lines";
 import { ensurePayslipNonImposableLines } from "@/lib/payroll/non-imposable-lines";
 import { recomputeOrganizationPayslipTotals } from "@/lib/payroll/payslip-totals";
 import {
@@ -14,8 +20,7 @@ import {
 import { applySharedCmuAmountsToOrganization, ensureCmuRules, ensurePayslipCmu } from "@/lib/payroll/cmu";
 import {
   removeHourlyBaseSalaryForAllOrganizations,
-  removeHourlyBaseSalaryItem,
-  removePayslipHourlyBaseSalaryLine,
+  removeHourlyBaseSalaryForOrganization,
 } from "@/lib/payroll/hourly-base";
 import { ensurePayslipRecurringLines } from "@/lib/payroll/recurring-lines";
 
@@ -96,14 +101,9 @@ export async function ensurePayrollRollout(organizationId: string): Promise<void
     rolledOut().add(organizationId);
   }
   // Keep removing 1007 even when this process already finished the first rollout.
-  const payslips = await db.payslip.findMany({
-    where: { organizationId },
-    select: { id: true },
-  });
-  for (const payslip of payslips) {
-    await removePayslipHourlyBaseSalaryLine(organizationId, payslip.id);
-  }
-  await removeHourlyBaseSalaryItem(organizationId);
+  await removeHourlyBaseSalaryForOrganization(organizationId);
+  await removeCongesGratificationLines(organizationId);
+  await ensureGratificationBulletinLines(organizationId);
   // Realign brut and net once: non-imposable gains belong on the net à payer.
   if (!totalsAligned().has(organizationId)) {
     await recomputeOrganizationPayslipTotals(organizationId);
@@ -118,6 +118,8 @@ export async function ensurePayrollRolloutForAllOrganizations(): Promise<void> {
     // and exhaust the pool. Wait before trying the same scan again.
     if (Date.now() < (rolloutGlobal.payrollRolloutRetryAt ?? 0)) {
       await removeHourlyBaseSalaryForAllOrganizations();
+      await removeCongesGratificationForAllOrganizations();
+      await ensureGratificationBulletinsForAllOrganizations();
       return;
     }
     rolloutGlobal.payrollAllOrganizationsRollout = withDbRetry(async () => {
@@ -136,8 +138,11 @@ export async function ensurePayrollRolloutForAllOrganizations(): Promise<void> {
     });
   }
   await rolloutGlobal.payrollAllOrganizationsRollout;
-  // Already-rolled-out companies still drop 1007 if an older process put it back.
+  // Already-rolled-out companies still drop 1007, keep Gratification off bulletins de congés,
+  // and keep bulletins de gratification without Salaire de base or Prime d'ancienneté.
   await removeHourlyBaseSalaryForAllOrganizations();
+  await removeCongesGratificationForAllOrganizations();
+  await ensureGratificationBulletinsForAllOrganizations();
   const organizations = await db.organization.findMany({ select: { id: true } });
   for (const organization of organizations) {
     if (!rolledOut().has(organization.id)) await ensurePayrollRollout(organization.id);

@@ -19,6 +19,7 @@ import {
 } from "@/lib/payroll/line-formula";
 import {
   isExceptionalPayrollItem,
+  isGratificationPayrollItem,
   isHourlyBaseSalaryLine,
   isNonSoumisePayrollItem,
   isPayslipRubriqueChoice,
@@ -390,6 +391,7 @@ export function PayslipEditForm({
         (item) =>
           item.active !== false &&
           isExceptionalPayrollItem(item) &&
+          !(payslipType === "CONGES" && isGratificationPayrollItem(item)) &&
           !used.has(item.code),
       );
       return [
@@ -397,7 +399,7 @@ export function PayslipEditForm({
         {
           id,
           code: planItem?.code ?? nextAsciiCode(prev, planItems),
-          label: planItem?.label ?? "Gratification",
+          label: planItem?.label ?? (payslipType === "CONGES" ? "Allocation de congé" : "Gratification"),
           section: "EARNING",
           base: "",
           rate: "",

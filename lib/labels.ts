@@ -125,7 +125,7 @@ export function isGratificationPayrollItem(item: { label: string }): boolean {
   return payrollItemLabelKey(item.label).includes("gratification");
 }
 
-/** Salaire de base / salaire catégoriel : absent du bulletin de congés. */
+/** Salaire de base / salaire catégoriel : absent des bulletins de congés et de gratification. */
 export function isBaseSalaryPayslipLine(line: { label: string }): boolean {
   const key = payrollItemLabelKey(line.label);
   return key === "salaire de base" || key === "salaire categoriel";
@@ -149,10 +149,15 @@ export function hourlyLineExcludedFromStatutoryBase(
   return isHourlyBaseSalaryLine(line) && !hourlySalaryCountsInGross(payslipType);
 }
 
-/** Prime d'ancienneté : absente du bulletin de congés. */
+/** Prime d'ancienneté : absente des bulletins de congés et de gratification. */
 export function isSeniorityPayslipLine(line: { label: string }): boolean {
   const key = payrollItemLabelKey(line.label);
   return key === "anciennete" || key === "prime d anciennete" || key.startsWith("prime d anciennete ");
+}
+
+/** Salaire de base and Prime d'ancienneté stay off a bulletin de gratification. */
+export function isGratificationRemovedPayslipLine(line: { label: string }): boolean {
+  return isBaseSalaryPayslipLine(line) || isSeniorityPayslipLine(line);
 }
 
 export function isLeaveAllowancePayslipLine(line: { label: string }): boolean {
@@ -166,15 +171,15 @@ export function isCongesReplacedPayslipLine(line: { label: string }): boolean {
 }
 
 /**
- * Exceptional lines appear on a bulletin de congés.
- * A bulletin de gratification keeps its gratification line so that bulletin stays complete.
+ * Allocation de congé appears on a bulletin de congés.
+ * Gratification stays on the bulletin de gratification, not on the bulletin de congés.
  */
 export function exceptionalLineVisibleOnPayslip(
   line: { label: string },
   payslipType: string,
 ): boolean {
   if (!isExceptionalPayrollItem(line)) return true;
-  if (payslipType === "CONGES") return true;
+  if (payslipType === "CONGES") return !isGratificationPayrollItem(line);
   if (payslipType === "GRATIFICATION" && isGratificationPayrollItem(line)) return true;
   return false;
 }
@@ -184,6 +189,7 @@ export function payslipLineShownOnBulletin(
   line: { label: string; manual?: boolean | null; rubrique?: string | null },
   payslipType: string,
 ): boolean {
+  if (payslipType === "GRATIFICATION" && isGratificationRemovedPayslipLine(line)) return false;
   if (line.manual || line.rubrique) return true;
   return (
     exceptionalLineVisibleOnPayslip(line, payslipType) &&

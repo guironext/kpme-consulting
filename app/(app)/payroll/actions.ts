@@ -231,6 +231,9 @@ export async function recalculatePayslipSalary(
       throw new UserError("La base et le taux du salaire doivent être positifs.");
     }
 
+    if (payslip.type === "GRATIFICATION") {
+      throw new UserError("Le bulletin de gratification n'a pas de ligne de salaire à recalculer.");
+    }
     const salary = salaryLineForRecalc(payslip.lines, payslip.type);
     if (!salary) throw new UserError("Aucune ligne de salaire à recalculer sur ce bulletin.");
 
@@ -735,6 +738,8 @@ export async function updatePayslipLines(
 
     const { removePayslipHourlyBaseSalaryLine } = await import("@/lib/payroll/hourly-base");
     await removePayslipHourlyBaseSalaryLine(orgId, payslip.id);
+    const { ensurePayslipExceptionalLines } = await import("@/lib/payroll/exceptional-lines");
+    await ensurePayslipExceptionalLines(orgId, payslip.id);
 
     // Keep formulas on payroll rubriques for every company of this user (numeric codes included).
     const formulaEntries = resolved

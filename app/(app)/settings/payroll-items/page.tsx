@@ -54,7 +54,7 @@ export default async function PayrollItemsPage() {
     <>
       <PageHeader
         title="Plan de paie"
-        description={`Rubriques de « ${session.organizationName} ». La colonne Code utilise uniquement des codes ASCII numériques (ex. 1000, 1020). Les cotisations CNPS, la taxe d'apprentissage, la FPC, la CN et la rubrique Non imposable (indemnité de transport, acompte paie, assurance) et la rubrique Exceptionnelle (allocation de congé, gratification) sont affichées pour toutes les sociétés. Les lignes exceptionnelles apparaissent sur le bulletin de congés. ${
+        description={`Rubriques de « ${session.organizationName} ». La colonne Code utilise uniquement des codes ASCII numériques (ex. 1000, 1020). Les cotisations CNPS, la taxe d'apprentissage, la FPC, la CN et la rubrique Non imposable (indemnité de transport, acompte paie, assurance) et la rubrique Exceptionnelle (allocation de congé, gratification) sont affichées pour toutes les sociétés. L'allocation de congé apparaît sur le bulletin de congés. La gratification apparaît sur le bulletin de gratification. ${
           canWrite
             ? "Modifiez code, libellé, formule et autres paramètres."
             : "Consultation seule."

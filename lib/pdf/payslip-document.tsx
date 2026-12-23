@@ -591,12 +591,22 @@ function PayslipPage({ data }: { data: PayslipPdfData }) {
           </View>
         </View>
         <View style={s.titleWrap}>
-          <Text style={data.payslipType === "CONGES" || data.payslipType === "EMPLOYER" ? s.titleConges : s.title}>
+          <Text
+            style={
+              data.payslipType === "CONGES" ||
+              data.payslipType === "EMPLOYER" ||
+              data.payslipType === "GRATIFICATION"
+                ? s.titleConges
+                : s.title
+            }
+          >
             {data.payslipType === "CONGES"
               ? "Bulletin de paie - Congé"
               : data.payslipType === "EMPLOYER"
                 ? "Bulletin - Paie - Employer"
-                : "BULLETIN  DE  PAIE"}
+                : data.payslipType === "GRATIFICATION"
+                  ? "BULLETIN DE PAIE- Gratification"
+                  : "BULLETIN  DE  PAIE"}
           </Text>
           <Text style={s.periodLine}>
             Période du {shortDate(data.period.start)} au {shortDate(data.period.end)}
