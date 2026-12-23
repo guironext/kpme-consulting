@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, FileDown } from "lucide-react";
-import { createEmployeeBulletin } from "@/app/(app)/payroll/actions";
+import { ArrowLeft, FileDown, Trash2 } from "lucide-react";
+import { createEmployeeBulletin, deletePeriodEmployee } from "@/app/(app)/payroll/actions";
+import { ActionButton } from "@/components/ui/action-button";
 import { GestionnaireCompanyBar } from "@/components/org/gestionnaire-company-bar";
 import { ActionForm } from "@/components/ui/action-form";
 import { Badge } from "@/components/ui/badge";
@@ -50,6 +51,8 @@ export default async function GestionnairePeriodBulletinsPage({
   const endDate = new Date(`${end}T00:00:00.000Z`);
   const closed = period.status === "CLOSED";
   const validated = period.status === "VALIDATED";
+  const canRemoveEmployee = canCreate && !closed && !validated;
+  const showEmployeeAction = canCreate;
 
   const [payslips, employees] = await Promise.all([
     db.payslip.findMany({
@@ -235,6 +238,7 @@ export default async function GestionnairePeriodBulletinsPage({
                       <Th className="text-right">ITS</Th>
                       <Th className="text-right">Net à payer</Th>
                       <Th />
+                      {showEmployeeAction ? <Th className="text-right">Action</Th> : null}
                     </tr>
                   </thead>
                   <tbody>
@@ -266,6 +270,25 @@ export default async function GestionnairePeriodBulletinsPage({
                             </a>
                           ) : null}
                         </Td>
+                        {showEmployeeAction ? (
+                          <Td className="text-right">
+                            {canRemoveEmployee ? (
+                              <ActionButton
+                                action={deletePeriodEmployee.bind(null, periodId, p.employee.id)}
+                                variant="ghost"
+                                size="icon"
+                                confirm={`Retirer ${p.employee.lastName} ${p.employee.firstName} de cette période ? Tous ses bulletins de ce cycle seront supprimés.`}
+                              >
+                                <Trash2 className="size-4 text-destructive" aria-hidden />
+                                <span className="sr-only">
+                                  Retirer {p.employee.lastName} {p.employee.firstName} de cette période
+                                </span>
+                              </ActionButton>
+                            ) : (
+                              <span className="text-xs text-[#5b6b64]">—</span>
+                            )}
+                          </Td>
+                        ) : null}
                       </Tr>
                     ))}
                   </tbody>

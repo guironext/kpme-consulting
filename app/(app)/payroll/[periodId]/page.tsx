@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { BookOpen, FileDown, Grid3x3, FileSpreadsheet } from "lucide-react";
+import { BookOpen, FileDown, Grid3x3, FileSpreadsheet, Trash2 } from "lucide-react";
 import { ActionButton } from "@/components/ui/action-button";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
@@ -12,7 +12,7 @@ import { requirePagePermission } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { formatDateTime, formatFcfa, periodLabel } from "@/lib/format";
 import { PAYSLIP_TYPES, payslipTypeTone, PERIOD_STATUS } from "@/lib/labels";
-import { calculateAction, closePeriodAction, reopenPeriodAction, validatePeriodAction } from "../actions";
+import { calculateAction, closePeriodAction, deletePeriodEmployee, reopenPeriodAction, validatePeriodAction } from "../actions";
 
 /** Auth + DB reads: Instant Navigations would flag every hop under the shell. */
 export const instant = false;
@@ -46,6 +46,8 @@ export default async function PeriodPage({ params }: { params: Promise<{ periodI
   const errors = alerts.filter((a) => a.severity === "ERROR");
   const warnings = alerts.filter((a) => a.severity === "WARNING");
   const closed = period.status === "CLOSED";
+  const canRemoveEmployee = has("payroll:calculate") && !closed && period.status !== "VALIDATED";
+  const showEmployeeAction = has("payroll:calculate");
 
   return (
     <>
@@ -163,6 +165,7 @@ export default async function PeriodPage({ params }: { params: Promise<{ periodI
                     <Th className="text-right">Retenues</Th>
                     <Th className="text-right">Net à payer</Th>
                     <Th />
+                    {showEmployeeAction ? <Th className="text-right">Action</Th> : null}
                   </tr>
                 </thead>
                 <tbody>
@@ -189,6 +192,25 @@ export default async function PeriodPage({ params }: { params: Promise<{ periodI
                           <a href={`/api/payslips/${p.id}/pdf`} className="text-primary hover:underline">PDF</a>
                         ) : null}
                       </Td>
+                      {showEmployeeAction ? (
+                        <Td className="text-right">
+                          {canRemoveEmployee ? (
+                            <ActionButton
+                              action={deletePeriodEmployee.bind(null, periodId, p.employee.id)}
+                              variant="ghost"
+                              size="icon"
+                              confirm={`Retirer ${p.employee.lastName} ${p.employee.firstName} de cette période ? Tous ses bulletins de ce cycle seront supprimés.`}
+                            >
+                              <Trash2 className="size-4 text-destructive" aria-hidden />
+                              <span className="sr-only">
+                                Retirer {p.employee.lastName} {p.employee.firstName} de cette période
+                              </span>
+                            </ActionButton>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">—</span>
+                          )}
+                        </Td>
+                      ) : null}
                     </Tr>
                   ))}
                 </tbody>

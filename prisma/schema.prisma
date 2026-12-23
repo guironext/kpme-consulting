@@ -398,6 +398,7 @@ model Employee {
   variables         PayrollVariable[]
   payslips          Payslip[]
   alerts            PayrollAlert[]
+  periodExclusions  PayrollPeriodExclusion[]
   leaveBalances     LeaveBalance[]
   leaveRequests     LeaveRequest[]
   absences          Absence[]
@@ -597,12 +598,28 @@ model PayrollPeriod {
   closedBy       String?
   createdAt      DateTime     @default(now())
 
-  variables PayrollVariable[]
-  payslips  Payslip[]
-  alerts    PayrollAlert[]
-  absences  Absence[]
+  variables  PayrollVariable[]
+  payslips   Payslip[]
+  alerts     PayrollAlert[]
+  absences   Absence[]
+  exclusions PayrollPeriodExclusion[]
 
   @@unique([organizationId, year, month])
+}
+
+/// Salarié retiré d'un cycle de paie : le calcul de la période l'ignore.
+model PayrollPeriodExclusion {
+  id             String   @id @default(cuid())
+  organizationId String
+  periodId       String
+  employeeId     String
+  createdAt      DateTime @default(now())
+
+  period   PayrollPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  employee Employee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([periodId, employeeId])
+  @@index([organizationId, periodId])
 }
 
 model Payslip {

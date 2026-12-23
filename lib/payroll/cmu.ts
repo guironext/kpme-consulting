@@ -212,7 +212,7 @@ export async function ensurePayslipCmu(organizationId: string, payslipId: string
       (line) => line.code === codes.CMU_EMPLOYER || line.code === "3041" || (/\bcmu\b/i.test(line.label) && /patronal/i.test(line.label)),
     );
 
-    if (payslip.type === "GRATIFICATION" && employeeLines.length > 0) {
+    if ((payslip.type === "GRATIFICATION" || payslip.type === "CONGES") && employeeLines.length > 0) {
       await tx.payslipLine.deleteMany({
         where: { payslipId, organizationId, id: { in: employeeLines.map((line) => line.id) } },
       });
@@ -265,10 +265,10 @@ export async function ensurePayslipCmu(organizationId: string, payslipId: string
       }
     };
 
-    if (payslip.type !== "GRATIFICATION") {
+    if (payslip.type !== "GRATIFICATION" && payslip.type !== "CONGES") {
       await sync(employeeLines, codes.CMU_EMPLOYEE, "CMU (part salariale)", "EMPLOYEE_CONTRIBUTION", employeeAmount, 101);
     }
-    if (payslip.type === "GRATIFICATION") {
+    if (payslip.type === "GRATIFICATION" || payslip.type === "CONGES") {
       if (employerLines.length > 0) {
         await tx.payslipLine.deleteMany({
           where: { payslipId, organizationId, id: { in: employerLines.map((line) => line.id) } },

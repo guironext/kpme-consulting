@@ -4,6 +4,8 @@ import { ensureAsciiPayrollItemCodes } from "@/lib/payroll/ascii-item-codes";
 import { ensureNationalContributionRule, ensurePayslipNationalContribution } from "@/lib/payroll/national-contribution";
 import { ensureExceptionalPayrollItems } from "@/lib/payroll/exceptional-items";
 import {
+  ensureCongesBulletinLines,
+  ensureCongesBulletinsForAllOrganizations,
   ensureGratificationBulletinLines,
   ensureGratificationBulletinsForAllOrganizations,
   ensureGratificationFormulas,
@@ -105,6 +107,7 @@ export async function ensurePayrollRollout(organizationId: string): Promise<void
   // Keep removing 1007 even when this process already finished the first rollout.
   await removeHourlyBaseSalaryForOrganization(organizationId);
   await removeCongesGratificationLines(organizationId);
+  await ensureCongesBulletinLines(organizationId);
   await ensureGratificationBulletinLines(organizationId);
   await ensureGratificationFormulas(organizationId);
   // Realign brut and net once: non-imposable gains belong on the net à payer.
@@ -122,6 +125,7 @@ export async function ensurePayrollRolloutForAllOrganizations(): Promise<void> {
     if (Date.now() < (rolloutGlobal.payrollRolloutRetryAt ?? 0)) {
       await removeHourlyBaseSalaryForAllOrganizations();
       await removeCongesGratificationForAllOrganizations();
+      await ensureCongesBulletinsForAllOrganizations();
       await ensureGratificationBulletinsForAllOrganizations();
       await ensureGratificationFormulasForAllOrganizations();
       return;
@@ -146,6 +150,7 @@ export async function ensurePayrollRolloutForAllOrganizations(): Promise<void> {
   // and keep bulletins de gratification without the lines that do not belong on them.
   await removeHourlyBaseSalaryForAllOrganizations();
   await removeCongesGratificationForAllOrganizations();
+  await ensureCongesBulletinsForAllOrganizations();
   await ensureGratificationBulletinsForAllOrganizations();
   await ensureGratificationFormulasForAllOrganizations();
   const organizations = await db.organization.findMany({ select: { id: true } });

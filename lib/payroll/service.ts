@@ -17,6 +17,8 @@ import { periodLabel, toIsoDate } from "@/lib/format";
 import {
   exceptionalLineVisibleOnPayslip,
   isBaseSalaryPayslipLine,
+  isCongesRemovedCode,
+  isCongesRemovedPayslipLine,
   isGratificationRemovedCode,
   isGratificationRemovedPayslipLine,
   isTransportAllowancePayslipLine,
@@ -125,6 +127,12 @@ export async function calculatePeriod(
   await applySharedCmuAmountsToOrganization(orgId);
   await alignItsAbatementAcrossOrganizations();
 
+  const excluded = await db.payrollPeriodExclusion.findMany({
+    where: { organizationId: orgId, periodId },
+    select: { employeeId: true },
+  });
+  const excludedIds = new Set(excluded.map((row) => row.employeeId));
+
   const [rules, organization, activeItemRows, contracts, activeEmployees, recurring, variables, previous] =
     await Promise.all([
       loadRules(orgId, end),
@@ -202,6 +210,7 @@ export async function calculatePeriod(
   // One contract per employee: the most recent one that overlaps the period.
   const contractByEmployee = new Map<string, (typeof contracts)[number]>();
   for (const contract of contracts) {
+    if (excludedIds.has(contract.employeeId)) continue;
     const current = contractByEmployee.get(contract.employeeId);
     if (!current || contract.startDate > current.startDate) {
       contractByEmployee.set(contract.employeeId, contract);
@@ -214,6 +223,7 @@ export async function calculatePeriod(
   let failed = 0;
 
   for (const employee of activeEmployees) {
+    if (excludedIds.has(employee.id)) continue;
     if (!contractByEmployee.has(employee.id)) {
       alerts.push({
         code: "NO_CONTRACT",
@@ -499,6 +509,9 @@ export async function calculateEmployeePayslip(
   if (!owned) {
     throw new UserError("Ce salarié n'appartient pas à la société active.");
   }
+  await db.payrollPeriodExclusion.deleteMany({
+    where: { organizationId: orgId, periodId, employeeId },
+  });
 
   const { alignItsAbatementAcrossOrganizations } = await import("@/lib/payroll/its-abatement");
   const { applySharedCmuAmountsToOrganization } = await import("@/lib/payroll/cmu");
@@ -605,6 +618,7 @@ export async function calculateEmployeePayslip(
     const item = items.find((row) => row.code === element.itemCode);
     if (payslipType === "GRATIFICATION" && item && isTransportAllowancePayslipLine(item)) return false;
     if (payslipType === "GRATIFICATION" && isGratificationRemovedCode(element.itemCode)) return false;
+    if (payslipType === "CONGES" && isCongesRemovedCode(element.itemCode)) return false;
     return !item || exceptionalLineVisibleOnPayslip(item, payslipType);
   });
 
@@ -672,7 +686,9 @@ export async function calculateEmployeePayslip(
         )
       : payslipType === "GRATIFICATION"
         ? calculatedLines.filter((line) => !isGratificationRemovedPayslipLine(line))
-        : calculatedLines;
+        : payslipType === "CONGES"
+          ? calculatedLines.filter((line) => !isCongesRemovedPayslipLine(line))
+          : calculatedLines;
   const lineTotals = totalsFromLines(enrichedLines, itemRows, payslipType);
 
   const alerts = checkPayslip({

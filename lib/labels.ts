@@ -192,6 +192,18 @@ export function isLeaveAllowancePayslipLine(line: { label: string }): boolean {
   return key.includes("allocation") && key.includes("conge");
 }
 
+/** N° absents du bulletin de congés, même si le libellé change d'une société à l'autre. */
+export const CONGES_REMOVED_CODES = ["9000", "5010", "3040", "3041"] as const;
+
+export function isCongesRemovedCode(code: string | null | undefined): boolean {
+  const value = code?.trim() ?? "";
+  return (CONGES_REMOVED_CODES as readonly string[]).includes(value);
+}
+
+export function isCongesRemovedPayslipLine(line: { code?: string }): boolean {
+  return isCongesRemovedCode(line.code);
+}
+
 /** Lignes du bulletin normal qui ne figurent pas sur le bulletin de congés. */
 export function isCongesReplacedPayslipLine(line: { label: string }): boolean {
   return isBaseSalaryPayslipLine(line) || isSeniorityPayslipLine(line) || isHourlyBaseSalaryLine(line);
@@ -217,6 +229,7 @@ export function payslipLineShownOnBulletin(
   payslipType: string,
 ): boolean {
   if (payslipType === "GRATIFICATION" && isGratificationRemovedPayslipLine(line)) return false;
+  if (payslipType === "CONGES" && isCongesRemovedPayslipLine(line)) return false;
   if (line.manual || line.rubrique) return true;
   return (
     exceptionalLineVisibleOnPayslip(line, payslipType) &&

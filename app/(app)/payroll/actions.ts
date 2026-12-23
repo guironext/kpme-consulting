@@ -18,6 +18,7 @@ import {
 } from "@/lib/payroll/service";
 import {
   isBaseSalaryPayslipLine,
+  isCongesRemovedPayslipLine,
   isGratificationPayrollItem,
   isGratificationRemovedPayslipLine,
   isHourlyBaseSalaryLine,
@@ -404,6 +405,114 @@ export async function createEmployeeBulletin(
   return result;
 }
 
+/** Delete a whole payroll period, including its bulletins, variables and controls. Closed periods stay locked. */
+export async function deletePeriod(
+  periodId: string,
+  _prev: ActionState,
+  _formData: FormData,
+): Promise<ActionState> {
+  const result = await runAction(async () => {
+    const session = await requirePermission("payroll:calculate");
+    const orgId = session.organizationId;
+    const period = await loadPeriod(orgId, periodId);
+    if (period.status === "CLOSED") {
+      throw new UserError("La période est clôturée : suppression impossible.");
+    }
+
+    const label = periodLabel(period.year, period.month);
+    await db.$transaction(async (tx) => {
+      await tx.payrollPeriod.delete({ where: { id: period.id } });
+      await audit(
+        session,
+        {
+          action: "period.delete",
+          entity: "PayrollPeriod",
+          entityId: period.id,
+          summary: `Suppression de la période ${label}.`,
+          before: { year: period.year, month: period.month, status: period.status },
+        },
+        tx,
+      );
+    }, INTERACTIVE_TX);
+
+    return { message: `Période ${label} supprimée.` };
+  });
+  if (result?.ok) {
+    refresh(periodId);
+    revalidatePath("/gestionnaire/bulletins");
+    revalidatePath("/bulletins");
+    revalidatePath(`/gestionnaire/bulletins/${periodId}`);
+    revalidatePath(`/bulletins/${periodId}`);
+  }
+  return result;
+}
+
+/** Remove a salarié from this period: their bulletins leave the cycle, and a later calculation skips them. */
+export async function deletePeriodEmployee(
+  periodId: string,
+  employeeId: string,
+  _prev: ActionState,
+  _formData: FormData,
+): Promise<ActionState> {
+  const result = await runAction(async () => {
+    const session = await requirePermission("payroll:calculate");
+    const orgId = session.organizationId;
+    const period = await loadPeriod(orgId, periodId);
+    if (period.status === "CLOSED") {
+      throw new UserError("La période est clôturée : suppression impossible.");
+    }
+    if (period.status === "VALIDATED") {
+      throw new UserError("La période est validée : dévalidez-la pour retirer un salarié.");
+    }
+
+    const employee = await db.employee.findFirst({
+      where: { id: employeeId, organizationId: orgId },
+      select: { id: true, firstName: true, lastName: true, matricule: true },
+    });
+    if (!employee) throw new UserError("Salarié introuvable.");
+
+    const slips = await db.payslip.findMany({
+      where: { organizationId: orgId, periodId, employeeId },
+      select: { id: true, number: true, type: true },
+    });
+    if (slips.length === 0) throw new UserError("Ce salarié n'a pas de bulletin sur cette période.");
+
+    await db.$transaction(async (tx) => {
+      await tx.payslip.deleteMany({ where: { organizationId: orgId, periodId, employeeId } });
+      await tx.payrollAlert.deleteMany({ where: { organizationId: orgId, periodId, employeeId } });
+      await tx.payrollVariable.deleteMany({ where: { organizationId: orgId, periodId, employeeId } });
+      await tx.payrollPeriodExclusion.upsert({
+        where: { periodId_employeeId: { periodId, employeeId } },
+        create: { organizationId: orgId, periodId, employeeId },
+        update: {},
+      });
+      await audit(
+        session,
+        {
+          action: "period.employee.delete",
+          entity: "PayrollPeriod",
+          entityId: periodId,
+          summary: `Retrait de ${employee.lastName} ${employee.firstName} (${employee.matricule}) de la paie ${periodLabel(period.year, period.month)}.`,
+          before: { employeeId, payslips: slips.map((slip) => slip.number) },
+        },
+        tx,
+      );
+    }, INTERACTIVE_TX);
+
+    return { message: `${employee.lastName} ${employee.firstName} a été retiré de cette période.` };
+  });
+  if (result?.ok) {
+    refresh(periodId);
+    revalidatePath(`/gestionnaire/bulletins/${periodId}`);
+    revalidatePath(`/bulletins/${periodId}`);
+    revalidatePath("/gestionnaire/bulletins");
+    revalidatePath("/bulletins");
+    revalidatePath(`/payroll/${periodId}/variables`);
+    revalidatePath(`/gestionnaire/paie/${periodId}/variables`);
+  }
+  return result;
+}
+
 export async function validatePeriodAction(periodId: string, _prev: ActionState, _fd: FormData): Promise<ActionState> {
   return transition(periodId, "payroll:validate", async (session) => {
     const period = await loadPeriod(session.organizationId, periodId);
@@ -537,7 +646,8 @@ export async function updatePayslipLines(
     const active = payload.lines.filter(
       (l) =>
         !l.deleted &&
-        !(payslip.type === "GRATIFICATION" && isGratificationRemovedPayslipLine(l)),
+        !(payslip.type === "GRATIFICATION" && isGratificationRemovedPayslipLine(l)) &&
+        !(payslip.type === "CONGES" && isCongesRemovedPayslipLine(l)),
     );
     if (active.length === 0) throw new UserError("Conservez au moins une ligne sur le bulletin.");
 
@@ -665,6 +775,7 @@ export async function updatePayslipLines(
       .filter(
         (l) =>
           (payslip.type === "GRATIFICATION" && isGratificationRemovedPayslipLine(l)) ||
+          (payslip.type === "CONGES" && isCongesRemovedPayslipLine(l)) ||
           (payslipLineShownOnBulletin(l, payslip.type) && !resolved.some((r) => r.id === l.id)),
       )
       .map((l) => l.id);

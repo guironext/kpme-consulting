@@ -19,6 +19,7 @@ import {
 } from "@/lib/payroll/line-formula";
 import {
   isExceptionalPayrollItem,
+  isCongesRemovedPayslipLine,
   isGratificationPayrollItem,
   isGratificationRemovedPayslipLine,
   isHourlyBaseSalaryLine,
@@ -67,6 +68,7 @@ export type EditablePayslipLine = {
 
 function lineShownInEditor(line: EditablePayslipLine, payslipType: string): boolean {
   if (payslipType === "GRATIFICATION" && isGratificationRemovedPayslipLine(line)) return false;
+  if (payslipType === "CONGES" && isCongesRemovedPayslipLine(line)) return false;
   if (line.manual || line.id.startsWith("new:")) return true;
   return payslipLineShownOnBulletin(line, payslipType);
 }
@@ -432,7 +434,8 @@ export function PayslipEditForm({
         lineStaysNonImposable(line, planItems, nonImposableIds) &&
         !nonImposableLineVisible(line.amount) &&
         !nonImposableIds.has(line.id) &&
-        !(payslipType === "GRATIFICATION" && isTransportAllowancePayslipLine(line)),
+        !(payslipType === "GRATIFICATION" && isTransportAllowancePayslipLine(line)) &&
+        !(payslipType === "CONGES" && isCongesRemovedPayslipLine(line)),
     );
     if (hidden) {
       setNonImposableIds((prev) => new Set(prev).add(hidden.id));
@@ -448,7 +451,8 @@ export function PayslipEditForm({
           item.active !== false &&
           isNonSoumisePayrollItem(item) &&
           !used.has(item.code) &&
-          !(payslipType === "GRATIFICATION" && isTransportAllowancePayslipLine(item)),
+          !(payslipType === "GRATIFICATION" && isTransportAllowancePayslipLine(item)) &&
+          !(payslipType === "CONGES" && isCongesRemovedPayslipLine(item)),
       );
       return [
         ...prev,

@@ -38,6 +38,7 @@ export default async function VariablesPage({ params }: { params: Promise<{ peri
         status: { not: "LEFT" },
         hireDate: { lte: endDate },
         OR: [{ exitDate: null }, { exitDate: { gte: startDate } }],
+        periodExclusions: { none: { periodId } },
       },
       orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
       select: { id: true, firstName: true, lastName: true, matricule: true },

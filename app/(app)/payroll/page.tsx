@@ -1,5 +1,7 @@
 import Link from "next/link";
+import { Trash2 } from "lucide-react";
 import { GestionnaireCompanyBar } from "@/components/org/gestionnaire-company-bar";
+import { ActionButton } from "@/components/ui/action-button";
 import { ActionForm } from "@/components/ui/action-form";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -13,7 +15,7 @@ import { requirePagePermission } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { formatDateTime, formatFcfa, monthName, periodLabel } from "@/lib/format";
 import { PERIOD_STATUS } from "@/lib/labels";
-import { openPeriod } from "./actions";
+import { deletePeriod, deletePeriodEmployee, openPeriod } from "./actions";
 
 /** Auth + DB reads: Instant Navigations would flag every hop under the shell. */
 export const instant = false;
@@ -36,6 +38,28 @@ export default async function PayrollPage() {
     _sum: { gross: true, netPay: true },
   });
   const sums = new Map(totals.map((t) => [t.periodId, t._sum]));
+
+  const payslips = await db.payslip.findMany({
+    where: { organizationId: session.organizationId, sequence: 0 },
+    include: { employee: { select: { id: true, firstName: true, lastName: true, matricule: true } } },
+    orderBy: [{ employee: { lastName: "asc" } }, { employee: { firstName: "asc" } }],
+  });
+  const employeesByPeriod = new Map<string, Array<{ id: string; firstName: string; lastName: string; matricule: string; slips: number }>>();
+  for (const slip of payslips) {
+    const list = employeesByPeriod.get(slip.periodId) ?? [];
+    const existing = list.find((row) => row.id === slip.employee.id);
+    if (existing) existing.slips += 1;
+    else {
+      list.push({
+        id: slip.employee.id,
+        firstName: slip.employee.firstName,
+        lastName: slip.employee.lastName,
+        matricule: slip.employee.matricule,
+        slips: 1,
+      });
+    }
+    employeesByPeriod.set(slip.periodId, list);
+  }
 
   const last = periods[0];
   const next = last ? (last.month === 12 ? { year: last.year + 1, month: 1 } : { year: last.year, month: last.month + 1 }) : { year: new Date().getUTCFullYear(), month: new Date().getUTCMonth() + 1 };
@@ -79,11 +103,13 @@ export default async function PayrollPage() {
                 <tr>
                   <Th>Période</Th><Th>Statut</Th><Th className="text-right">Bulletins</Th>
                   <Th className="text-right">Brut total</Th><Th className="text-right">Net total</Th><Th>Dernier calcul</Th>
+                  {canOpen ? <Th className="text-right">Action</Th> : null}
                 </tr>
               </thead>
               <tbody>
                 {periods.map((p) => {
                   const s = sums.get(p.id);
+                  const canDeletePeriod = canOpen && p.status !== "CLOSED";
                   return (
                     <Tr key={p.id}>
                       <Td>
@@ -96,6 +122,23 @@ export default async function PayrollPage() {
                       <Td className="num">{formatFcfa(s?.gross)}</Td>
                       <Td className="num font-medium">{formatFcfa(s?.netPay)}</Td>
                       <Td className="text-muted-foreground">{formatDateTime(p.calculatedAt)}</Td>
+                      {canOpen ? (
+                        <Td className="text-right">
+                          {canDeletePeriod ? (
+                            <ActionButton
+                              action={deletePeriod.bind(null, p.id)}
+                              variant="ghost"
+                              size="icon"
+                              confirm={`Supprimer toute la période ${periodLabel(p.year, p.month)} ? Les bulletins, variables et contrôles de ce cycle seront effacés.`}
+                            >
+                              <Trash2 className="size-4 text-destructive" aria-hidden />
+                              <span className="sr-only">Supprimer la période {periodLabel(p.year, p.month)}</span>
+                            </ActionButton>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">—</span>
+                          )}
+                        </Td>
+                      ) : null}
                     </Tr>
                   );
                 })}
@@ -104,6 +147,62 @@ export default async function PayrollPage() {
           </TableWrap>
         )}
       </Card>
+
+      {periods.map((p) => {
+        const employees = employeesByPeriod.get(p.id) ?? [];
+        if (employees.length === 0) return null;
+        const canRemoveEmployee = canOpen && p.status !== "CLOSED" && p.status !== "VALIDATED";
+        return (
+          <Card key={p.id} className="mt-6">
+            <CardHeader
+              title={`Salariés — ${periodLabel(p.year, p.month)}`}
+              description="Retirez un salarié de cette période avec l'icône poubelle."
+            />
+            <TableWrap>
+              <Table>
+                <thead>
+                  <tr>
+                    <Th>Salarié</Th>
+                    <Th>Matricule</Th>
+                    <Th className="text-right">Bulletins</Th>
+                    <Th className="text-right">Action</Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {employees.map((employee) => (
+                    <Tr key={employee.id}>
+                      <Td>
+                        <Link href={`${payrollBase}/${p.id}`} className="font-medium text-primary hover:underline">
+                          {employee.lastName} {employee.firstName}
+                        </Link>
+                      </Td>
+                      <Td className="font-mono text-xs">{employee.matricule}</Td>
+                      <Td className="num">{employee.slips}</Td>
+                      <Td className="text-right">
+                        {canRemoveEmployee ? (
+                          <ActionButton
+                            action={deletePeriodEmployee.bind(null, p.id, employee.id)}
+                            variant="ghost"
+                            size="icon"
+                            confirm={`Retirer ${employee.lastName} ${employee.firstName} de ${periodLabel(p.year, p.month)} ? Tous ses bulletins de ce cycle seront supprimés.`}
+                          >
+                            <Trash2 className="size-4 text-destructive" aria-hidden />
+                            <span className="sr-only">
+                              Retirer {employee.lastName} {employee.firstName} de {periodLabel(p.year, p.month)}
+                            </span>
+                          </ActionButton>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">—</span>
+                        )}
+                      </Td>
+                    </Tr>
+                  ))}
+                </tbody>
+              </Table>
+            </TableWrap>
+          </Card>
+        );
+      })}
     </>
   );
 }

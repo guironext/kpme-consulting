@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { withClosedPayslipWriteTx } from "@/lib/payroll/closed-writes";
 import {
   exceptionalLineVisibleOnPayslip,
+  isCongesRemovedPayslipLine,
   isCongesReplacedPayslipLine,
   isExceptionalPayrollItem,
   isGratificationPayrollItem,
@@ -111,6 +112,7 @@ async function placeGratificationLine(
 /**
  * Bulletin de congés shows Allocation de congé, including a zero amount.
  * Gratification stays off the bulletin de congés.
+ * N° 9000, 5010, 3040 and 3041 stay off the bulletin de congés.
  * A bulletin de gratification keeps Gratification and drops Salaire de base, Prime d'ancienneté,
  * Indemnité de transport, CMU part salariale, and N° 3031, 3032, 3033, 3041, 1010 and 9010.
  * Other bulletin types drop the lines that do not belong on them.
@@ -137,12 +139,16 @@ export async function ensurePayslipExceptionalLines(
   const hiddenIds = payslip.lines
     .filter((line) => {
       if (payslip.type === "CONGES" && isGratificationPayrollItem(line)) return true;
+      if (payslip.type === "CONGES" && isCongesRemovedPayslipLine(line)) return true;
       if (payslip.type === "GRATIFICATION" && isGratificationRemovedPayslipLine(line)) return true;
       return !line.manual && !line.rubrique && !exceptionalLineVisibleOnPayslip(line, payslip.type);
     })
     .map((line) => line.id);
   const removedGratificationSalary = payslip.lines.some(
     (line) => payslip.type === "GRATIFICATION" && isGratificationRemovedPayslipLine(line),
+  );
+  const removedCongesLines = payslip.lines.some(
+    (line) => payslip.type === "CONGES" && isCongesRemovedPayslipLine(line),
   );
 
   const usedLabels = new Set(payslip.lines.map((line) => payrollItemLabelKey(line.label)));
@@ -170,7 +176,8 @@ export async function ensurePayslipExceptionalLines(
     missing.length === 0 &&
     replaced.length === 0 &&
     !gratificationWork &&
-    !removedGratificationSalary
+    !removedGratificationSalary &&
+    !removedCongesLines
   ) {
     return false;
   }
@@ -228,7 +235,7 @@ export async function ensurePayslipExceptionalLines(
     await placeGratificationLine(organizationId, payslipId, payslip.period.status === "CLOSED");
   }
 
-  if (removedGratificationSalary) {
+  if (removedGratificationSalary || removedCongesLines) {
     const { refreshPayslipStatutoryAmounts } = await import("@/lib/payroll/recurring-lines");
     await refreshPayslipStatutoryAmounts(organizationId, payslipId);
   } else {
@@ -300,6 +307,25 @@ export async function ensureGratificationBulletinsForAllOrganizations(): Promise
   const organizations = await db.organization.findMany({ select: { id: true } });
   for (const organization of organizations) {
     await ensureGratificationBulletinLines(organization.id);
+  }
+}
+
+/** Keep N° 9000, 5010, 3040 and 3041 off every bulletin de congés of one company. */
+export async function ensureCongesBulletinLines(organizationId: string): Promise<void> {
+  const payslips = await db.payslip.findMany({
+    where: { organizationId, type: "CONGES" },
+    select: { id: true },
+  });
+  for (const payslip of payslips) {
+    await ensurePayslipExceptionalLines(organizationId, payslip.id);
+  }
+}
+
+/** Keep N° 9000, 5010, 3040 and 3041 off every bulletin de congés. */
+export async function ensureCongesBulletinsForAllOrganizations(): Promise<void> {
+  const organizations = await db.organization.findMany({ select: { id: true } });
+  for (const organization of organizations) {
+    await ensureCongesBulletinLines(organization.id);
   }
 }
 
