@@ -6,7 +6,7 @@ import { io } from "next/cache";
 import { auth, currentUser } from "@clerk/nextjs/server";
 import type { MembershipStatus, Role } from "@/generated/prisma/client";
 import { readActiveOrgCookie } from "@/lib/auth/active-org";
-import { db, withDbRetry } from "@/lib/db";
+import { db, isDbConnectionError, withDbRetry } from "@/lib/db";
 import { ForbiddenError, UnauthenticatedError } from "@/lib/errors";
 import {
   findPendingInvitationsForEmail,
@@ -86,6 +86,10 @@ const resolve = cache(async (): Promise<AccessState> => {
       // Keep the page free to query. Companies and bulletins are aligned after the response.
       after(() => {
         void ensurePayrollRolloutForAllOrganizations().catch((error) => {
+          if (isDbConnectionError(error)) {
+            console.error("[session] payroll rollout all: database unreachable");
+            return;
+          }
           console.error("[session] payroll rollout all", { error });
         });
       });

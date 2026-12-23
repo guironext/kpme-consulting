@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { FileDown } from "lucide-react";
 import { calculate, type PayrollContext } from "@nova/payroll-engine";
+import { salaryRecalcDefaults } from "@/lib/payroll/salary-recalc-defaults";
 import { PayslipEditForm } from "@/components/payroll/payslip-edit-form";
 import { GratificationRecalcForm } from "@/components/payroll/gratification-recalc-form";
 import { SalaryRecalcForm } from "@/components/payroll/salary-recalc-form";
@@ -378,8 +379,11 @@ async function renderPayslipPage(params: Promise<{ periodId: string; payslipId: 
         <SalaryRecalcForm
           key={`${salaryLine.id}-${salaryLine.base?.toString() ?? ""}-${salaryLine.rate?.toString() ?? ""}`}
           payslipId={payslip.id}
-          base={salaryLine.base?.toString() ?? salaryLine.amount.toString()}
-          rate={salaryLine.rate?.toString() ?? ""}
+          {...salaryRecalcDefaults({
+            base: salaryLine.base?.toString() ?? null,
+            rate: salaryLine.rate?.toString() ?? null,
+            amount: salaryLine.amount.toString(),
+          })}
         />
       ) : null}
 

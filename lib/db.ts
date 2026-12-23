@@ -8,7 +8,7 @@ import { PrismaClient } from "@/generated/prisma/client";
  * PrismaClient singleton would otherwise keep serving from an old data model.
  * Also bump after connection-pool behaviour changes so `next dev` drops the old Pool.
  */
-const PRISMA_SCHEMA_VERSION = 24;
+const PRISMA_SCHEMA_VERSION = 25;
 
 const globalForPrisma = globalThis as unknown as {
   prisma?: PrismaClient;
@@ -167,22 +167,35 @@ function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** Drop idle sockets after Neon becomes unreachable, so the next try opens a fresh pool. */
+function recycleIdlePool(): void {
+  const pool = globalForPrisma.prismaPool;
+  if (!pool || poolClosed(pool)) {
+    resetClient();
+    return;
+  }
+  const busy = pool.waitingCount > 0 || pool.totalCount > pool.idleCount;
+  if (!busy) resetClient();
+}
+
 /**
- * Retry a callback after a dropped connection. Do not close the pool here:
- * the bulletin request and the background payroll rollout share it, and a
- * closed pool makes every in-flight query fail. A pool that is already closed
- * is replaced on the next query. Do not wrap Prisma model methods:
+ * Retry a callback after a dropped connection. Neon wake-up can take several
+ * seconds, so connection errors wait longer than a single short pause.
+ * Do not close a busy pool: the bulletin request and the background payroll
+ * rollout share it. Do not wrap Prisma model methods:
  * `$transaction([...])` needs lazy PrismaPromise values from the real delegates.
  */
 export async function withDbRetry<T>(fn: () => Promise<T>): Promise<T> {
+  const delays = [500, 1_000, 2_000, 4_000];
   let lastError: unknown;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  for (let attempt = 0; attempt <= delays.length; attempt += 1) {
     try {
       return await fn();
     } catch (error) {
       lastError = error;
-      if (!isDbConnectionError(error) || attempt === 2) throw error;
-      await wait(300 * (attempt + 1));
+      if (!isDbConnectionError(error) || attempt === delays.length) throw error;
+      recycleIdlePool();
+      await wait(delays[attempt] ?? 4_000);
     }
   }
   throw lastError;

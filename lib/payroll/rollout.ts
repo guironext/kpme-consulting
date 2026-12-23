@@ -1,5 +1,5 @@
 import "server-only";
-import { db, withDbRetry } from "@/lib/db";
+import { db, isDbConnectionError, withDbRetry } from "@/lib/db";
 import { ensureAsciiPayrollItemCodes } from "@/lib/payroll/ascii-item-codes";
 import { ensureNationalContributionRule, ensurePayslipNationalContribution } from "@/lib/payroll/national-contribution";
 import { ensureExceptionalPayrollItems } from "@/lib/payroll/exceptional-items";
@@ -123,11 +123,6 @@ export async function ensurePayrollRolloutForAllOrganizations(): Promise<void> {
     // A dropped Neon connection used to relaunch the full scan on every request
     // and exhaust the pool. Wait before trying the same scan again.
     if (Date.now() < (rolloutGlobal.payrollRolloutRetryAt ?? 0)) {
-      await removeHourlyBaseSalaryForAllOrganizations();
-      await removeCongesGratificationForAllOrganizations();
-      await ensureCongesBulletinsForAllOrganizations();
-      await ensureGratificationBulletinsForAllOrganizations();
-      await ensureGratificationFormulasForAllOrganizations();
       return;
     }
     rolloutGlobal.payrollAllOrganizationsRollout = withDbRetry(async () => {
@@ -141,7 +136,7 @@ export async function ensurePayrollRolloutForAllOrganizations(): Promise<void> {
       }
     }).catch((error) => {
       rolloutGlobal.payrollAllOrganizationsRollout = null;
-      rolloutGlobal.payrollRolloutRetryAt = Date.now() + 60_000;
+      rolloutGlobal.payrollRolloutRetryAt = Date.now() + (isDbConnectionError(error) ? 30_000 : 60_000);
       throw error;
     });
   }
