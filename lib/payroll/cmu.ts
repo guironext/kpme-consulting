@@ -268,7 +268,16 @@ export async function ensurePayslipCmu(organizationId: string, payslipId: string
     if (payslip.type !== "GRATIFICATION") {
       await sync(employeeLines, codes.CMU_EMPLOYEE, "CMU (part salariale)", "EMPLOYEE_CONTRIBUTION", employeeAmount, 101);
     }
-    await sync(employerLines, codes.CMU_EMPLOYER, "CMU (part patronale)", "EMPLOYER_CONTRIBUTION", employerAmount, 304);
+    if (payslip.type === "GRATIFICATION") {
+      if (employerLines.length > 0) {
+        await tx.payslipLine.deleteMany({
+          where: { payslipId, organizationId, id: { in: employerLines.map((line) => line.id) } },
+        });
+        changed = true;
+      }
+    } else {
+      await sync(employerLines, codes.CMU_EMPLOYER, "CMU (part patronale)", "EMPLOYER_CONTRIBUTION", employerAmount, 304);
+    }
   });
 
   if (changed) await recomputePayslipTotals(organizationId, payslipId);

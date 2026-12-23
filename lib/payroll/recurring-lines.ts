@@ -6,6 +6,7 @@ import {
   exceptionalLineVisibleOnPayslip,
   hourlyLineExcludedFromStatutoryBase,
   isBaseSalaryPayslipLine,
+  isGratificationRemovedCode,
 } from "@/lib/labels";
 import { loadDefaultFormulas } from "@/lib/payroll/formula-catalog";
 import { ensurePayslipItsAbatement } from "@/lib/payroll/its-abatement";
@@ -596,6 +597,14 @@ async function refreshPayslipContributions(organizationId: string, payslipId: st
       const lines = await tx.payslipLine.findMany({ where: { payslipId, organizationId } });
       for (const update of updates) {
         const matches = lines.filter(update.match);
+        if (payslip.type === "GRATIFICATION" && isGratificationRemovedCode(update.code)) {
+          if (matches.length > 0) {
+            await tx.payslipLine.deleteMany({
+              where: { payslipId, organizationId, id: { in: matches.map((line) => line.id) } },
+            });
+          }
+          continue;
+        }
         const keep = matches[0];
         const extra = matches.slice(1);
         if (extra.length > 0) {

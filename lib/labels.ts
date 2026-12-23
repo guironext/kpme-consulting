@@ -168,9 +168,18 @@ export function isCmuEmployeePayslipLine(line: { label: string; code?: string })
   return key.includes("cmu") && key.includes("salarial");
 }
 
+/** N° absents du bulletin de gratification, même si le libellé change d'une société à l'autre. */
+export const GRATIFICATION_REMOVED_CODES = ["3031", "3032", "3033", "3041", "1010", "9010"] as const;
+
+export function isGratificationRemovedCode(code: string | null | undefined): boolean {
+  const value = code?.trim() ?? "";
+  return (GRATIFICATION_REMOVED_CODES as readonly string[]).includes(value);
+}
+
 /** Lignes absentes du bulletin de gratification. */
 export function isGratificationRemovedPayslipLine(line: { label: string; code?: string }): boolean {
   return (
+    isGratificationRemovedCode(line.code) ||
     isBaseSalaryPayslipLine(line) ||
     isSeniorityPayslipLine(line) ||
     isTransportAllowancePayslipLine(line) ||

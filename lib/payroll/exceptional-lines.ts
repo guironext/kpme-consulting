@@ -112,7 +112,7 @@ async function placeGratificationLine(
  * Bulletin de congés shows Allocation de congé, including a zero amount.
  * Gratification stays off the bulletin de congés.
  * A bulletin de gratification keeps Gratification and drops Salaire de base, Prime d'ancienneté,
- * Indemnité de transport and CMU part salariale.
+ * Indemnité de transport, CMU part salariale, and N° 3031, 3032, 3033, 3041, 1010 and 9010.
  * Other bulletin types drop the lines that do not belong on them.
  */
 export async function ensurePayslipExceptionalLines(

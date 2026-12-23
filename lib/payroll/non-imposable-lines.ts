@@ -4,6 +4,7 @@ import { allowClosedPayslipWrite } from "@/lib/payroll/closed-writes";
 import {
   payslipLineIsNonImposable,
   isNonSoumisePayrollItem,
+  isGratificationRemovedCode,
   isTransportAllowancePayslipLine,
   payrollItemLabelKey,
   type PayrollPlanItemRef,
@@ -135,7 +136,11 @@ export async function ensurePayslipNonImposableLines(
 
       const remaining = fresh.lines.filter((line) => !duplicateIds.includes(line.id));
       const missing = missingNonImposableLines(remaining, planRows).filter(
-        (item) => !(fresh.type === "GRATIFICATION" && isTransportAllowancePayslipLine(item)),
+        (item) =>
+          !(
+            fresh.type === "GRATIFICATION" &&
+            (isTransportAllowancePayslipLine(item) || isGratificationRemovedCode(item.code))
+          ),
       );
       let sortOrder = remaining.reduce((max, line) => Math.max(max, line.sortOrder), 0);
       if (missing.length > 0) {

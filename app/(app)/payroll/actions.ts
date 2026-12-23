@@ -19,6 +19,7 @@ import {
 import {
   isBaseSalaryPayslipLine,
   isGratificationPayrollItem,
+  isGratificationRemovedPayslipLine,
   isHourlyBaseSalaryLine,
   isSeniorityPayslipLine,
   payslipLineShownOnBulletin,
@@ -533,7 +534,11 @@ export async function updatePayslipLines(
       throw new UserError("Données de bulletin invalides.");
     }
     const payload = editablePayloadSchema.parse(parsedJson);
-    const active = payload.lines.filter((l) => !l.deleted);
+    const active = payload.lines.filter(
+      (l) =>
+        !l.deleted &&
+        !(payslip.type === "GRATIFICATION" && isGratificationRemovedPayslipLine(l)),
+    );
     if (active.length === 0) throw new UserError("Conservez au moins une ligne sur le bulletin.");
 
     const codes = active.map((l) => l.code.toUpperCase());
@@ -659,7 +664,8 @@ export async function updatePayslipLines(
     const deletedIds = payslip.lines
       .filter(
         (l) =>
-          payslipLineShownOnBulletin(l, payslip.type) && !resolved.some((r) => r.id === l.id),
+          (payslip.type === "GRATIFICATION" && isGratificationRemovedPayslipLine(l)) ||
+          (payslipLineShownOnBulletin(l, payslip.type) && !resolved.some((r) => r.id === l.id)),
       )
       .map((l) => l.id);
 

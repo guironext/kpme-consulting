@@ -20,6 +20,7 @@ import {
 import {
   isExceptionalPayrollItem,
   isGratificationPayrollItem,
+  isGratificationRemovedPayslipLine,
   isHourlyBaseSalaryLine,
   isNonSoumisePayrollItem,
   isTransportAllowancePayslipLine,
@@ -65,6 +66,7 @@ export type EditablePayslipLine = {
 };
 
 function lineShownInEditor(line: EditablePayslipLine, payslipType: string): boolean {
+  if (payslipType === "GRATIFICATION" && isGratificationRemovedPayslipLine(line)) return false;
   if (line.manual || line.id.startsWith("new:")) return true;
   return payslipLineShownOnBulletin(line, payslipType);
 }
