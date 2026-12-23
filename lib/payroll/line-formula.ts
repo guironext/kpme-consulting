@@ -54,11 +54,12 @@ export function resolvePayslipLineFormula(opts: {
   return resolveLineFormula(opts.formula, opts.base, opts.rate, opts.catalogFormula);
 }
 
-/** A formula that names BASE or RATE can run only when that value is filled in. */
+/** A formula that names BASE, RATE or NOMBRE can run only when that value is filled in. */
 export function formulaInputsReady(
   formula: string,
   base: string | null | undefined,
   rate: string | null | undefined,
+  nombre?: string | null,
 ): boolean {
   const src = formula.trim();
   if (!src) return false;
@@ -66,6 +67,9 @@ export function formulaInputsReady(
     return false;
   }
   if (/(^|[^A-Za-z0-9_])RATE([^A-Za-z0-9_]|$)/i.test(src) && parseDecimalInput(rate ?? "") === null) {
+    return false;
+  }
+  if (/(^|[^A-Za-z0-9_])NOMBRE([^A-Za-z0-9_]|$)/i.test(src) && parseDecimalInput(nombre ?? "") === null) {
     return false;
   }
   return true;
@@ -80,7 +84,7 @@ export class FormulaError extends Error {
   }
 }
 
-/** Evaluate a payslip line formula against BASE / RATE / other line amounts. */
+/** Evaluate a payslip line formula against BASE / RATE / NOMBRE / other line amounts. */
 export function evaluateLineFormula(formula: string, vars: FormulaVars): number {
   const src = formula.trim();
   if (!src) throw new FormulaError("Formule vide.");
@@ -101,7 +105,7 @@ export function evaluateLineFormula(formula: string, vars: FormulaVars): number 
   const leftover = expr.match(/[A-Za-z_][A-Za-z0-9_]*/);
   if (leftover) {
     throw new FormulaError(
-      `Variable inconnue « ${leftover[0]} ». Utilisez BASE, RATE ou un code de ligne (ex. 1000).`,
+      `Variable inconnue « ${leftover[0]} ». Utilisez BASE, RATE, NOMBRE ou un code de ligne (ex. 1000).`,
     );
   }
 

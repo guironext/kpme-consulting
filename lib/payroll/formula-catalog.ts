@@ -6,6 +6,7 @@ import {
   payslipLineIsNonImposable,
   type PayrollPlanItemRef,
 } from "@/lib/labels";
+import { gratificationLineFormula } from "@/lib/payroll/gratification-nombre";
 import {
   evaluateLineFormula,
   FormulaError,
@@ -22,6 +23,7 @@ export type LineForFormula = {
   rubrique?: string | null;
   base: string | null;
   rate: string | null;
+  quantity?: string | null;
   amount: string;
   formula?: string | null;
   note?: string | null;
@@ -220,13 +222,15 @@ export function applyFormulasToLines<T extends LineForFormula>(
   const withFormula = lines.map((line) => {
     const code = line.code.toUpperCase();
     const fromCatalog = formulasByCode.get(code);
-    const formula = resolvePayslipLineFormula({
-      formula: line.formula,
-      base: line.base,
-      rate: line.rate,
-      catalogFormula: fromCatalog,
-      hourly: isHourlyBaseSalaryLine({ label: line.label ?? "" }),
-    });
+    const formula = /gratification/i.test(line.label ?? "")
+      ? gratificationLineFormula(line.formula)
+      : resolvePayslipLineFormula({
+          formula: line.formula,
+          base: line.base,
+          rate: line.rate,
+          catalogFormula: fromCatalog,
+          hourly: isHourlyBaseSalaryLine({ label: line.label ?? "" }),
+        });
     return { ...line, formula, code: line.code };
   });
 
@@ -243,13 +247,15 @@ export function applyFormulasToLines<T extends LineForFormula>(
       const formula = line.formula?.trim();
       if (!formula) return line;
       // Keep the stored amount when Base or Taux required by the formula is still empty.
-      if (!formulaInputsReady(formula, line.base, line.rate)) return { ...line, formula };
+      if (!formulaInputsReady(formula, line.base, line.rate, line.quantity)) return { ...line, formula };
       const base = parseDecimalInput(line.base) ?? 0;
       const rate = parseDecimalInput(line.rate) ?? 0;
+      const nombre = parseDecimalInput(line.quantity ?? "") ?? 0;
       try {
         const next = evaluateLineFormula(formula, {
           BASE: base,
           RATE: rate,
+          NOMBRE: nombre,
           ...amounts,
         });
         const asStr = moneyString(Math.round(next));

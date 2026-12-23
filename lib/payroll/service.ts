@@ -14,7 +14,7 @@ import { audit } from "@/lib/audit";
 import { UserError } from "@/lib/errors";
 import { db, INTERACTIVE_TX } from "@/lib/db";
 import { periodLabel, toIsoDate } from "@/lib/format";
-import { exceptionalLineVisibleOnPayslip, isBaseSalaryPayslipLine } from "@/lib/labels";
+import { exceptionalLineVisibleOnPayslip, isBaseSalaryPayslipLine, isTransportAllowancePayslipLine } from "@/lib/labels";
 import { checkPayslip, type ControlAlert } from "./controls";
 import {
   applyFormulasToLines,
@@ -597,6 +597,7 @@ export async function calculateEmployeePayslip(
   }
   const elements = [...byItem.values()].filter((element) => {
     const item = items.find((row) => row.code === element.itemCode);
+    if (payslipType === "GRATIFICATION" && item && isTransportAllowancePayslipLine(item)) return false;
     return !item || exceptionalLineVisibleOnPayslip(item, payslipType);
   });
 

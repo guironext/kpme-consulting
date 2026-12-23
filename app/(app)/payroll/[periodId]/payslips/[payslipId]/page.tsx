@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { FileDown } from "lucide-react";
 import { calculate, type PayrollContext } from "@nova/payroll-engine";
 import { PayslipEditForm } from "@/components/payroll/payslip-edit-form";
+import { GratificationRecalcForm } from "@/components/payroll/gratification-recalc-form";
 import { SalaryRecalcForm } from "@/components/payroll/salary-recalc-form";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
@@ -13,12 +14,13 @@ import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
 import { pathsFor } from "@/lib/auth/app-paths";
 import { requirePagePermission } from "@/lib/auth/session";
 import { db, withDbRetry } from "@/lib/db";
-import { formatFcfa, formatNumber, periodLabel, toIsoDate } from "@/lib/format";
+import { formatDate, formatFcfa, formatNumber, periodLabel, toIsoDate } from "@/lib/format";
 import {
   payslipLineInExceptionalRubrique,
   payslipLineIsNonImposable,
   payslipLineShownOnBulletin,
   isBaseSalaryPayslipLine,
+  isGratificationPayrollItem,
   isHourlyBaseSalaryLine,
   nonImposableLineVisible,
   LINE_SECTIONS,
@@ -40,6 +42,7 @@ import { ensurePayslipExceptionalLines } from "@/lib/payroll/exceptional-lines";
 import { removePayslipHourlyBaseSalaryLine } from "@/lib/payroll/hourly-base";
 import { ensurePayslipRecurringLines } from "@/lib/payroll/recurring-lines";
 import { recomputePayslipTotals } from "@/lib/payroll/payslip-totals";
+import { gratificationNombreFromLeaveReturn } from "@/lib/payroll/gratification-nombre";
 import { loadRules, periodBounds } from "@/lib/payroll/service";
 
 /** Auth + DB reads: Instant Navigations would flag every hop under the shell. */
@@ -113,6 +116,7 @@ async function renderPayslipPage(params: Promise<{ periodId: string; payslipId: 
         rubrique: l.rubrique,
         base: l.base?.toString() ?? null,
         rate: l.rate?.toString() ?? null,
+        quantity: l.quantity?.toString() ?? null,
         amount: l.amount.toString(),
         formula: l.formula,
         note: l.note,
@@ -182,6 +186,47 @@ async function renderPayslipPage(params: Promise<{ periodId: string; payslipId: 
     }),
   ]);
   const leave = leaveBook.forPayslip(payslip.employeeId, bounds.end, snapshot.hireDate);
+  const [employeeLeave, contract] = await Promise.all([
+    db.employee.findFirst({
+      where: { id: payslip.employeeId, organizationId: session.organizationId },
+      select: { leaveReturnDate: true },
+    }),
+    payslip.contractId
+      ? db.contract.findFirst({
+          where: { id: payslip.contractId, organizationId: session.organizationId },
+          select: {
+            baseSalary: true,
+            amendments: {
+              where: { effectiveDate: { lte: new Date(`${bounds.end}T00:00:00.000Z`) } },
+              orderBy: { effectiveDate: "desc" },
+              take: 1,
+              select: { baseSalary: true },
+            },
+          },
+        })
+      : Promise.resolve(null),
+  ]);
+  const leaveReturnIso = employeeLeave?.leaveReturnDate ? toIsoDate(employeeLeave.leaveReturnDate) : null;
+  const computedNombre = gratificationNombreFromLeaveReturn(leaveReturnIso, bounds.start, bounds.end);
+  const contractSalary = contract?.amendments[0]?.baseSalary ?? contract?.baseSalary ?? null;
+  let gratificationLine = payslip.lines.find((line) => isGratificationPayrollItem(line));
+  if (
+    canEdit &&
+    payslip.type === "GRATIFICATION" &&
+    gratificationLine &&
+    gratificationLine.quantity == null &&
+    computedNombre !== null
+  ) {
+    const updated = await db.payslipLine.update({
+      where: { id: gratificationLine.id },
+      data: { quantity: String(computedNombre) },
+    });
+    payslip = {
+      ...payslip,
+      lines: payslip.lines.map((line) => (line.id === updated.id ? { ...line, quantity: updated.quantity } : line)),
+    };
+    gratificationLine = payslip.lines.find((line) => isGratificationPayrollItem(line));
+  }
   const planItems: PayrollPlanItemRef[] = planRows.map((item) => ({
     code: item.code,
     label: item.label,
@@ -214,6 +259,11 @@ async function renderPayslipPage(params: Promise<{ periodId: string; payslipId: 
     section: l.section,
     base: l.base?.toString() ?? "",
     rate: l.rate?.toString() ?? "",
+    quantity:
+      l.quantity?.toString() ??
+      (payslip.type === "GRATIFICATION" && isGratificationPayrollItem(l) && computedNombre !== null
+        ? String(computedNombre)
+        : ""),
     amount: l.amount.toString(),
     formula: l.formula?.trim() || "",
     note: l.note ?? "",
@@ -313,6 +363,17 @@ async function renderPayslipPage(params: Promise<{ periodId: string; payslipId: 
         />
       </div>
 
+      {canEdit && payslip.type === "GRATIFICATION" && gratificationLine ? (
+        <GratificationRecalcForm
+          key={`${gratificationLine.id}-${gratificationLine.base?.toString() ?? ""}-${gratificationLine.rate?.toString() ?? ""}-${gratificationLine.quantity?.toString() ?? computedNombre ?? ""}`}
+          payslipId={payslip.id}
+          base={gratificationLine.base?.toString() ?? contractSalary?.toString() ?? ""}
+          rate={gratificationLine.rate?.toString() ?? ""}
+          nombre={gratificationLine.quantity?.toString() ?? (computedNombre !== null ? String(computedNombre) : "")}
+          leaveReturnLabel={leaveReturnIso ? formatDate(leaveReturnIso) : "non renseignée"}
+        />
+      ) : null}
+
       {canEdit && salaryLine ? (
         <SalaryRecalcForm
           key={`${salaryLine.id}-${salaryLine.base?.toString() ?? ""}-${salaryLine.rate?.toString() ?? ""}`}
@@ -347,6 +408,7 @@ async function renderPayslipPage(params: Promise<{ periodId: string; payslipId: 
                 <tr>
                   <Th>N°</Th>
                   <Th>Libellé</Th>
+                  {payslip.type === "GRATIFICATION" ? <Th className="text-right">Nombre</Th> : null}
                   <Th className="text-right">Base</Th>
                   <Th className="text-right">Taux / unité</Th>
                   <Th>Formule</Th>
@@ -373,6 +435,7 @@ async function renderPayslipPage(params: Promise<{ periodId: string; payslipId: 
                         <SectionRows
                           title={LINE_SECTIONS[section]}
                           muted={section.startsWith("EMPLOYER")}
+                          colSpan={payslip.type === "GRATIFICATION" ? 8 : 7}
                         >
                           {lines.map((l) => (
                             <Tr
@@ -381,6 +444,9 @@ async function renderPayslipPage(params: Promise<{ periodId: string; payslipId: 
                             >
                               <Td className="font-mono text-xs">{l.code}</Td>
                               <Td>{l.label}</Td>
+                              {payslip.type === "GRATIFICATION" ? (
+                                <Td className="num">{l.quantity ? formatNumber(l.quantity) : ""}</Td>
+                              ) : null}
                               <Td className="num">{l.base ? formatNumber(l.base) : ""}</Td>
                               <Td className="num">{l.rate ? formatNumber(l.rate) : ""}</Td>
                               <Td className="font-mono text-xs text-muted-foreground">
@@ -393,10 +459,10 @@ async function renderPayslipPage(params: Promise<{ periodId: string; payslipId: 
                         </SectionRows>
                       ) : null}
                       {section === "EARNING" && showExceptional ? (
-                        <SectionRows title="Exceptionnelle">
+                        <SectionRows title="Exceptionnelle" colSpan={payslip.type === "GRATIFICATION" ? 8 : 7}>
                           {exceptional.length === 0 ? (
                             <Tr>
-                              <Td colSpan={7} className="text-sm text-muted-foreground">
+                              <Td colSpan={payslip.type === "GRATIFICATION" ? 8 : 7} className="text-sm text-muted-foreground">
                                 Aucune ligne exceptionnelle.
                               </Td>
                             </Tr>
@@ -405,6 +471,9 @@ async function renderPayslipPage(params: Promise<{ periodId: string; payslipId: 
                               <Tr key={l.id}>
                                 <Td className="font-mono text-xs">{l.code}</Td>
                                 <Td>{l.label}</Td>
+                                {payslip.type === "GRATIFICATION" ? (
+                                  <Td className="num">{l.quantity ? formatNumber(l.quantity) : ""}</Td>
+                                ) : null}
                                 <Td className="num">{l.base ? formatNumber(l.base) : ""}</Td>
                                 <Td className="num">{l.rate ? formatNumber(l.rate) : ""}</Td>
                                 <Td className="font-mono text-xs text-muted-foreground">
@@ -421,11 +490,14 @@ async function renderPayslipPage(params: Promise<{ periodId: string; payslipId: 
                   );
                 })}
                 {visibleNonImposableLines.length > 0 ? (
-                  <SectionRows title="Non imposable">
+                  <SectionRows title="Non imposable" colSpan={payslip.type === "GRATIFICATION" ? 8 : 7}>
                     {visibleNonImposableLines.map((l) => (
                       <Tr key={l.id}>
                         <Td className="font-mono text-xs">{l.code}</Td>
                         <Td>{l.label}</Td>
+                        {payslip.type === "GRATIFICATION" ? (
+                          <Td className="num">{l.quantity ? formatNumber(l.quantity) : ""}</Td>
+                        ) : null}
                         <Td className="num">{l.base ? formatNumber(l.base) : ""}</Td>
                         <Td className="num">{l.rate ? formatNumber(l.rate) : ""}</Td>
                         <Td className="font-mono text-xs text-muted-foreground">
@@ -440,12 +512,12 @@ async function renderPayslipPage(params: Promise<{ periodId: string; payslipId: 
               </tbody>
               <tfoot>
                 <tr className="bg-muted/60 font-semibold">
-                  <Td colSpan={5}>Net à payer</Td>
+                  <Td colSpan={payslip.type === "GRATIFICATION" ? 6 : 5}>Net à payer</Td>
                   <Td className="num">{formatFcfa(payslip.netPay, true)}</Td>
                   <Td />
                 </tr>
                 <tr className="text-muted-foreground">
-                  <Td colSpan={5}>Coût total employeur</Td>
+                  <Td colSpan={payslip.type === "GRATIFICATION" ? 6 : 5}>Coût total employeur</Td>
                   <Td className="num">{formatFcfa(payslip.employerCost, true)}</Td>
                   <Td />
                 </tr>
@@ -521,17 +593,19 @@ async function renderPayslipPage(params: Promise<{ periodId: string; payslipId: 
 function SectionRows({
   title,
   muted,
+  colSpan = 7,
   children,
 }: {
   title: string;
   muted?: boolean;
+  colSpan?: number;
   children: React.ReactNode;
 }) {
   return (
     <>
       <tr>
         <td
-          colSpan={7}
+          colSpan={colSpan}
           className={`border-b border-border bg-muted/40 px-3 py-1.5 text-xs font-semibold uppercase tracking-wide ${muted ? "text-muted-foreground" : "text-primary"}`}
         >
           {title}

@@ -11,6 +11,7 @@ import {
   payrollItemLabelKey,
 } from "@/lib/labels";
 import { ensureExceptionalPayrollItems } from "@/lib/payroll/exceptional-items";
+import { gratificationLineFormula } from "@/lib/payroll/gratification-nombre";
 import { recomputePayslipTotals } from "@/lib/payroll/payslip-totals";
 
 type OrderedLine = { id: string; label: string; sortOrder: number };
@@ -74,7 +75,7 @@ async function placeGratificationLine(
           base: null,
           rate: null,
           amount: "0",
-          formula: planItem.defaultFormula?.trim() || null,
+          formula: gratificationLineFormula(planItem.defaultFormula),
           note: null,
           sortOrder: gratificationAnchor(lines) + 1,
         },
@@ -110,7 +111,8 @@ async function placeGratificationLine(
 /**
  * Bulletin de congés shows Allocation de congé, including a zero amount.
  * Gratification stays off the bulletin de congés.
- * A bulletin de gratification keeps Gratification and drops Salaire de base and Prime d'ancienneté.
+ * A bulletin de gratification keeps Gratification and drops Salaire de base, Prime d'ancienneté,
+ * Indemnité de transport and CMU part salariale.
  * Other bulletin types drop the lines that do not belong on them.
  */
 export async function ensurePayslipExceptionalLines(
@@ -235,7 +237,7 @@ export async function ensurePayslipExceptionalLines(
   return true;
 }
 
-/** Keep Gratification first, without Salaire de base or Prime d'ancienneté, on every bulletin de gratification of one company. */
+/** Keep Gratification first, without the lines that stay off a bulletin de gratification, for one company. */
 export async function ensureGratificationBulletinLines(organizationId: string): Promise<void> {
   const payslips = await db.payslip.findMany({
     where: { organizationId, type: "GRATIFICATION" },
@@ -246,7 +248,54 @@ export async function ensureGratificationBulletinLines(organizationId: string): 
   }
 }
 
-/** Keep Gratification, without Salaire de base or Prime d'ancienneté, on every bulletin de gratification. */
+/** Keep the gratification formula Base × Taux × Nombre on the plan and on every gratification bulletin. */
+export async function ensureGratificationFormulas(organizationId: string): Promise<void> {
+  const items = await db.payrollItem.findMany({
+    where: { organizationId },
+    select: { id: true, label: true, defaultFormula: true },
+  });
+  for (const item of items) {
+    if (!isGratificationPayrollItem(item)) continue;
+    const next = gratificationLineFormula(item.defaultFormula);
+    if ((item.defaultFormula?.trim() || "") === next) continue;
+    await db.payrollItem.update({
+      where: { id: item.id },
+      data: { defaultFormula: next },
+    });
+  }
+
+  const lines = await db.payslipLine.findMany({
+    where: { organizationId, payslip: { type: "GRATIFICATION" } },
+    select: {
+      id: true,
+      label: true,
+      formula: true,
+      payslip: { select: { period: { select: { status: true } } } },
+    },
+  });
+  for (const line of lines) {
+    if (!isGratificationPayrollItem(line)) continue;
+    const next = gratificationLineFormula(line.formula);
+    if ((line.formula?.trim() || "") === next) continue;
+    const closed = line.payslip.period.status === "CLOSED";
+    await withClosedPayslipWriteTx(closed, async (tx) => {
+      await tx.payslipLine.update({
+        where: { id: line.id },
+        data: { formula: next },
+      });
+    });
+  }
+}
+
+/** Keep the gratification formula on every company plan and bulletin. */
+export async function ensureGratificationFormulasForAllOrganizations(): Promise<void> {
+  const organizations = await db.organization.findMany({ select: { id: true } });
+  for (const organization of organizations) {
+    await ensureGratificationFormulas(organization.id);
+  }
+}
+
+/** Keep Gratification, without the lines that stay off a bulletin de gratification. */
 export async function ensureGratificationBulletinsForAllOrganizations(): Promise<void> {
   const organizations = await db.organization.findMany({ select: { id: true } });
   for (const organization of organizations) {

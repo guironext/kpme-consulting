@@ -18,10 +18,12 @@ import {
 } from "@/lib/payroll/service";
 import {
   isBaseSalaryPayslipLine,
+  isGratificationPayrollItem,
   isHourlyBaseSalaryLine,
   isSeniorityPayslipLine,
   payslipLineShownOnBulletin,
 } from "@/lib/labels";
+import { GRATIFICATION_FORMULA, gratificationLineFormula } from "@/lib/payroll/gratification-nombre";
 import { syncFormulasAcrossUserCompanies, totalsFromLines } from "@/lib/payroll/formula-catalog";
 import {
   evaluateLineFormula,
@@ -222,6 +224,63 @@ export async function recalculatePayslipSalary(
       throw new UserError("La période est clôturée : modification impossible.");
     }
 
+    if (payslip.type === "GRATIFICATION") {
+      const base = parseDecimalInput(String(formData.get("base") ?? ""));
+      const rate = parseDecimalInput(String(formData.get("rate") ?? ""));
+      const nombre = parseDecimalInput(String(formData.get("nombre") ?? ""));
+      if (base === null) throw new UserError("Indiquez la base de la gratification.");
+      if (rate === null) throw new UserError("Indiquez le taux de la gratification.");
+      if (nombre === null) throw new UserError("Indiquez le nombre de la gratification.");
+      if (base < 0 || rate < 0 || nombre < 0) {
+        throw new UserError("La base, le taux et le nombre de la gratification doivent être positifs.");
+      }
+
+      const gratification = payslip.lines.find((line) => isGratificationPayrollItem(line));
+      if (!gratification) throw new UserError("Aucune ligne Gratification à recalculer sur ce bulletin.");
+
+      const amount = Math.round(base * rate * nombre);
+      await db.$transaction(async (tx) => {
+        await tx.payslipLine.update({
+          where: { id: gratification.id },
+          data: {
+            base: String(base),
+            rate: String(rate),
+            quantity: String(nombre),
+            amount: String(amount),
+            formula: GRATIFICATION_FORMULA,
+            note: `${base} × ${rate} × ${nombre}`,
+          },
+        });
+        await audit(
+          session,
+          {
+            action: "payslip.recalculate_salary",
+            entity: "Payslip",
+            entityId: payslip.id,
+            summary: `Recalcul de la gratification du bulletin ${payslip.number} : base ${base} × taux ${rate} × nombre ${nombre}.`,
+            before: {
+              amount: gratification.amount.toString(),
+              base: gratification.base?.toString() ?? null,
+              rate: gratification.rate?.toString() ?? null,
+              quantity: gratification.quantity?.toString() ?? null,
+            },
+            after: { amount: String(amount), base: String(base), rate: String(rate), quantity: String(nombre) },
+          },
+          tx,
+        );
+      }, INTERACTIVE_TX);
+
+      const { ensurePayslipExceptionalLines } = await import("@/lib/payroll/exceptional-lines");
+      await ensurePayslipExceptionalLines(orgId, payslip.id);
+      const { refreshPayslipStatutoryAmounts } = await import("@/lib/payroll/recurring-lines");
+      await refreshPayslipStatutoryAmounts(orgId, payslip.id);
+      const { ensurePayslipCmu } = await import("@/lib/payroll/cmu");
+      await ensurePayslipCmu(orgId, payslip.id);
+      const { recomputePayslipTotals } = await import("@/lib/payroll/payslip-totals");
+      await recomputePayslipTotals(orgId, payslip.id);
+      return { message: "Gratification recalculée." };
+    }
+
     const base = parseDecimalInput(String(formData.get("base") ?? ""));
     const rateRaw = String(formData.get("rate") ?? "").trim();
     const rate = rateRaw ? parseDecimalInput(rateRaw) : null;
@@ -231,9 +290,6 @@ export async function recalculatePayslipSalary(
       throw new UserError("La base et le taux du salaire doivent être positifs.");
     }
 
-    if (payslip.type === "GRATIFICATION") {
-      throw new UserError("Le bulletin de gratification n'a pas de ligne de salaire à recalculer.");
-    }
     const salary = salaryLineForRecalc(payslip.lines, payslip.type);
     if (!salary) throw new UserError("Aucune ligne de salaire à recalculer sur ce bulletin.");
 
@@ -433,6 +489,7 @@ const editableLineSchema = z.object({
   rubrique: PAYSLIP_RUBRIQUE_ENUM.nullable().optional(),
   base: z.string().optional(),
   rate: z.string().optional(),
+  quantity: z.string().optional(),
   amount: z.string().optional(),
   formula: z.string().optional(),
   note: z.string().optional(),
@@ -501,6 +558,7 @@ export async function updatePayslipLines(
       rubrique: string | null;
       base: string | null;
       rate: string | null;
+      quantity: string | null;
       amount: string;
       formula: string | null;
       note: string | null;
@@ -510,20 +568,25 @@ export async function updatePayslipLines(
     const resolved: Resolved[] = active.map((line, index) => {
       const base = parseDecimalInput(line.base ?? "");
       const rate = parseDecimalInput(line.rate ?? "");
-      const formula = resolvePayslipLineFormula({
-        formula: line.formula,
-        base: line.base,
-        rate: line.rate,
-        hourly: isHourlyBaseSalaryLine({ label: line.label }),
-      });
+      const nombre = parseDecimalInput(line.quantity ?? "");
+      const formula =
+        payslip.type === "GRATIFICATION" && isGratificationPayrollItem({ label: line.label })
+          ? gratificationLineFormula(line.formula)
+          : resolvePayslipLineFormula({
+              formula: line.formula,
+              base: line.base,
+              rate: line.rate,
+              hourly: isHourlyBaseSalaryLine({ label: line.label }),
+            });
       let amount: number | null = parseDecimalInput(line.amount ?? "");
 
-      if (formula && formulaInputsReady(formula, line.base, line.rate)) {
+      if (formula && formulaInputsReady(formula, line.base, line.rate, line.quantity)) {
         try {
-          // First pass: BASE / RATE only (cross-line refs filled in second pass).
+          // First pass: BASE / RATE / NOMBRE only (cross-line refs filled in second pass).
           amount = evaluateLineFormula(formula, {
             BASE: base ?? 0,
             RATE: rate ?? 0,
+            NOMBRE: nombre ?? 0,
           });
         } catch (error) {
           if (error instanceof FormulaError && /Variable inconnue/i.test(error.message)) {
@@ -550,6 +613,7 @@ export async function updatePayslipLines(
         rubrique: line.rubrique ?? null,
         base: base === null ? null : String(base),
         rate: rate === null ? null : String(rate),
+        quantity: nombre === null ? null : String(nombre),
         amount: moneyString(amount),
         formula,
         note: (line.note ?? "").trim() || null,
@@ -565,13 +629,15 @@ export async function updatePayslipLines(
       let changed = false;
       for (const r of resolved) {
         if (!r.formula) continue;
-        if (!formulaInputsReady(r.formula, r.base, r.rate)) continue;
+        if (!formulaInputsReady(r.formula, r.base, r.rate, r.quantity)) continue;
         const base = r.base === null ? 0 : Number(r.base);
         const rate = r.rate === null ? 0 : Number(r.rate);
+        const nombre = r.quantity === null ? 0 : Number(r.quantity);
         try {
           const next = evaluateLineFormula(r.formula, {
             BASE: base,
             RATE: rate,
+            NOMBRE: nombre,
             ...amountByCode,
           });
           const asStr = moneyString(next);
@@ -617,6 +683,7 @@ export async function updatePayslipLines(
             rubrique: r.rubrique,
             base: r.base,
             rate: r.rate,
+            quantity: r.quantity,
             amount: r.amount,
             formula: r.formula,
             note: r.note,
@@ -636,6 +703,7 @@ export async function updatePayslipLines(
             rubrique = data.rubrique,
             base = data.base,
             rate = data.rate,
+            quantity = data.quantity,
             amount = data.amount,
             formula = data.formula,
             note = data.note,
@@ -651,6 +719,7 @@ export async function updatePayslipLines(
                   ${r.rubrique},
                   ${r.base}::numeric,
                   ${r.rate}::numeric,
+                  ${r.quantity}::numeric,
                   ${r.amount}::numeric,
                   ${r.formula},
                   ${r.note},
@@ -658,7 +727,7 @@ export async function updatePayslipLines(
                 )`,
               ),
             )}
-          ) AS data(id, code, label, section, rubrique, base, rate, amount, formula, note, sort_order)
+          ) AS data(id, code, label, section, rubrique, base, rate, quantity, amount, formula, note, sort_order)
           WHERE line.id = data.id
             AND line."payslipId" = ${payslip.id}
             AND line."organizationId" = ${orgId}

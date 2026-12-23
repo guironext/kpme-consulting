@@ -4,6 +4,7 @@ import { allowClosedPayslipWrite } from "@/lib/payroll/closed-writes";
 import {
   payslipLineIsNonImposable,
   isNonSoumisePayrollItem,
+  isTransportAllowancePayslipLine,
   payrollItemLabelKey,
   type PayrollPlanItemRef,
 } from "@/lib/labels";
@@ -133,7 +134,9 @@ export async function ensurePayslipNonImposableLines(
       if (freshWarnings.some((warning) => warning.code === NON_IMPOSABLE_READY)) return;
 
       const remaining = fresh.lines.filter((line) => !duplicateIds.includes(line.id));
-      const missing = missingNonImposableLines(remaining, planRows);
+      const missing = missingNonImposableLines(remaining, planRows).filter(
+        (item) => !(fresh.type === "GRATIFICATION" && isTransportAllowancePayslipLine(item)),
+      );
       let sortOrder = remaining.reduce((max, line) => Math.max(max, line.sortOrder), 0);
       if (missing.length > 0) {
         await tx.payslipLine.createMany({

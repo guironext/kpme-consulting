@@ -155,9 +155,27 @@ export function isSeniorityPayslipLine(line: { label: string }): boolean {
   return key === "anciennete" || key === "prime d anciennete" || key.startsWith("prime d anciennete ");
 }
 
-/** Salaire de base and Prime d'ancienneté stay off a bulletin de gratification. */
-export function isGratificationRemovedPayslipLine(line: { label: string }): boolean {
-  return isBaseSalaryPayslipLine(line) || isSeniorityPayslipLine(line);
+/** Indemnité de transport : absente du bulletin de gratification. */
+export function isTransportAllowancePayslipLine(line: { label: string }): boolean {
+  const key = payrollItemLabelKey(line.label);
+  return key === "indemnite de transport" || key.startsWith("indemnite de transport ");
+}
+
+/** CMU part salariale : absente du bulletin de gratification. */
+export function isCmuEmployeePayslipLine(line: { label: string; code?: string }): boolean {
+  const key = payrollItemLabelKey(line.label);
+  if (line.code?.trim() === "3040") return true;
+  return key.includes("cmu") && key.includes("salarial");
+}
+
+/** Lignes absentes du bulletin de gratification. */
+export function isGratificationRemovedPayslipLine(line: { label: string; code?: string }): boolean {
+  return (
+    isBaseSalaryPayslipLine(line) ||
+    isSeniorityPayslipLine(line) ||
+    isTransportAllowancePayslipLine(line) ||
+    isCmuEmployeePayslipLine(line)
+  );
 }
 
 export function isLeaveAllowancePayslipLine(line: { label: string }): boolean {
@@ -186,7 +204,7 @@ export function exceptionalLineVisibleOnPayslip(
 
 /** A line added on the bulletin stays visible for a normal bulletin, a congé, or a gratification. */
 export function payslipLineShownOnBulletin(
-  line: { label: string; manual?: boolean | null; rubrique?: string | null },
+  line: { label: string; code?: string; manual?: boolean | null; rubrique?: string | null },
   payslipType: string,
 ): boolean {
   if (payslipType === "GRATIFICATION" && isGratificationRemovedPayslipLine(line)) return false;

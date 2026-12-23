@@ -242,6 +242,7 @@ function toPdfData(
         section: l.section,
         base: l.base?.toString() ?? null,
         rate: l.rate?.toString() ?? null,
+        quantity: l.quantity?.toString() ?? null,
         amount: l.amount.toString(),
         note: l.note,
         nonImposable: payslipLineIsNonImposable(l, planItems),

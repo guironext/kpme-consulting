@@ -22,6 +22,7 @@ import {
   isGratificationPayrollItem,
   isHourlyBaseSalaryLine,
   isNonSoumisePayrollItem,
+  isTransportAllowancePayslipLine,
   isPayslipRubriqueChoice,
   lineSectionForRubrique,
   nonImposableLineVisible,
@@ -34,6 +35,7 @@ import {
   type PayrollPlanItemRef,
   type PayslipRubriqueChoice,
 } from "@/lib/labels";
+import { gratificationLineFormula } from "@/lib/payroll/gratification-nombre";
 import { cn } from "@/lib/utils";
 
 const ORDER = [
@@ -54,6 +56,7 @@ export type EditablePayslipLine = {
   section: Section;
   base: string;
   rate: string;
+  quantity: string;
   amount: string;
   formula: string;
   note: string;
@@ -97,7 +100,8 @@ function nextAsciiCode(lines: Array<{ code: string }>, planItems: Array<{ code: 
 function buildVars(line: EditablePayslipLine, peers: EditablePayslipLine[]): Record<string, number> {
   const base = parseDecimalInput(line.base) ?? 0;
   const rate = parseDecimalInput(line.rate) ?? 0;
-  const vars: Record<string, number> = { BASE: base, RATE: rate };
+  const nombre = parseDecimalInput(line.quantity) ?? 0;
+  const vars: Record<string, number> = { BASE: base, RATE: rate, NOMBRE: nombre };
   for (const p of peers) {
     if (p.id === line.id) continue;
     const code = p.code.trim().toUpperCase();
@@ -141,6 +145,9 @@ function seedLineFormula(
   line: EditablePayslipLine,
   formulasByCode: Record<string, string>,
 ): string {
+  if (isGratificationPayrollItem(line)) {
+    return gratificationLineFormula(normalizeFormula(line.formula));
+  }
   return (
     resolvePayslipLineFormula({
       formula: normalizeFormula(line.formula),
@@ -159,7 +166,7 @@ function tryApplyFormula(
   const formula = normalizeFormula(line.formula);
   if (!formula) return { amount: line.amount, error: null };
   // Keep the typed amount when the formula still needs an empty Base or Taux.
-  if (!formulaInputsReady(formula, line.base, line.rate)) return { amount: line.amount, error: null };
+  if (!formulaInputsReady(formula, line.base, line.rate, line.quantity)) return { amount: line.amount, error: null };
   try {
     // FCFA amounts are whole francs.
     const amount = String(Math.round(evaluateLineFormula(formula, buildVars(line, peers))));
@@ -288,6 +295,7 @@ export function PayslipEditForm({
         rubrique: l.rubrique ?? null,
         base: l.base,
         rate: l.rate,
+        quantity: l.quantity,
         amount: l.amount,
         formula: normalizeFormula(l.formula),
         note: l.note,
@@ -320,6 +328,7 @@ export function PayslipEditForm({
       opts?.apply === true ||
       patch.base !== undefined ||
       patch.rate !== undefined ||
+      patch.quantity !== undefined ||
       (opts?.apply !== false && Boolean(merged.formula.trim()));
 
     if (!shouldApply) {
@@ -374,6 +383,7 @@ export function PayslipEditForm({
         section,
         base: "",
         rate: "",
+        quantity: "",
         amount: "0",
         formula: "",
         note: "",
@@ -403,6 +413,7 @@ export function PayslipEditForm({
           section: "EARNING",
           base: "",
           rate: "",
+          quantity: "",
           amount: "0",
           formula: "",
           note: "",
@@ -418,7 +429,8 @@ export function PayslipEditForm({
       (line) =>
         lineStaysNonImposable(line, planItems, nonImposableIds) &&
         !nonImposableLineVisible(line.amount) &&
-        !nonImposableIds.has(line.id),
+        !nonImposableIds.has(line.id) &&
+        !(payslipType === "GRATIFICATION" && isTransportAllowancePayslipLine(line)),
     );
     if (hidden) {
       setNonImposableIds((prev) => new Set(prev).add(hidden.id));
@@ -433,7 +445,8 @@ export function PayslipEditForm({
         (item) =>
           item.active !== false &&
           isNonSoumisePayrollItem(item) &&
-          !used.has(item.code),
+          !used.has(item.code) &&
+          !(payslipType === "GRATIFICATION" && isTransportAllowancePayslipLine(item)),
       );
       return [
         ...prev,
@@ -444,6 +457,7 @@ export function PayslipEditForm({
           section: planItem?.kind === "DEDUCTION" ? "DEDUCTION" : "EARNING",
           base: "",
           rate: "",
+          quantity: "",
           amount: "0",
           formula: "",
           note: "",
@@ -580,9 +594,15 @@ function PayslipEditFormFields({
     <>
       <div className="flex flex-wrap items-start justify-between gap-3 px-5 pt-2">
         <p className="text-xs text-muted-foreground">
-          Montant calculé automatiquement (<code className="rounded bg-muted px-1">BASE * RATE / 100</code>{" "}
-          si Base et Taux sont renseignés). La formule est conservée à l&apos;enregistrement sur
-          toutes vos sociétés. Corrigez au besoin puis{" "}
+          Montant calculé automatiquement (
+          <code className="rounded bg-muted px-1">
+            {payslipType === "GRATIFICATION" ? "BASE * RATE * NOMBRE" : "BASE * RATE / 100"}
+          </code>{" "}
+          {payslipType === "GRATIFICATION"
+            ? "pour la gratification, dès que Base, Taux et Nombre sont renseignés"
+            : "si Base et Taux sont renseignés"}
+          ). La formule est conservée à l&apos;enregistrement sur toutes vos sociétés. Corrigez au
+          besoin puis{" "}
           <strong>Appliquer</strong> / Enregistrer.
         </p>
         <Button type="button" variant="outline" size="sm" onClick={applyAllFormulas}>
@@ -601,6 +621,7 @@ function PayslipEditFormFields({
               <Th>N°</Th>
               <Th>Libellé</Th>
               <Th>Section</Th>
+              {payslipType === "GRATIFICATION" ? <Th className="text-right">Nombre</Th> : null}
               <Th className="text-right">Base</Th>
               <Th className="text-right">Taux</Th>
               <Th>Formule</Th>
@@ -885,6 +906,17 @@ function PayslipLineEditorRow({
           ))}
         </Select>
       </Td>
+      {payslipType === "GRATIFICATION" ? (
+        <Td className="text-right">
+          <Input
+            value={l.quantity}
+            onChange={(e) => patchLine(l.id, { quantity: e.target.value })}
+            inputMode="decimal"
+            aria-label="Nombre"
+            className="ml-auto h-9 w-24 text-right tabular-nums"
+          />
+        </Td>
+      ) : null}
       <Td className="text-right">
         <Input
           value={l.base}

@@ -6,6 +6,8 @@ import { ensureExceptionalPayrollItems } from "@/lib/payroll/exceptional-items";
 import {
   ensureGratificationBulletinLines,
   ensureGratificationBulletinsForAllOrganizations,
+  ensureGratificationFormulas,
+  ensureGratificationFormulasForAllOrganizations,
   ensurePayslipExceptionalLines,
   removeCongesGratificationForAllOrganizations,
   removeCongesGratificationLines,
@@ -104,6 +106,7 @@ export async function ensurePayrollRollout(organizationId: string): Promise<void
   await removeHourlyBaseSalaryForOrganization(organizationId);
   await removeCongesGratificationLines(organizationId);
   await ensureGratificationBulletinLines(organizationId);
+  await ensureGratificationFormulas(organizationId);
   // Realign brut and net once: non-imposable gains belong on the net à payer.
   if (!totalsAligned().has(organizationId)) {
     await recomputeOrganizationPayslipTotals(organizationId);
@@ -120,6 +123,7 @@ export async function ensurePayrollRolloutForAllOrganizations(): Promise<void> {
       await removeHourlyBaseSalaryForAllOrganizations();
       await removeCongesGratificationForAllOrganizations();
       await ensureGratificationBulletinsForAllOrganizations();
+      await ensureGratificationFormulasForAllOrganizations();
       return;
     }
     rolloutGlobal.payrollAllOrganizationsRollout = withDbRetry(async () => {
@@ -139,10 +143,11 @@ export async function ensurePayrollRolloutForAllOrganizations(): Promise<void> {
   }
   await rolloutGlobal.payrollAllOrganizationsRollout;
   // Already-rolled-out companies still drop 1007, keep Gratification off bulletins de congés,
-  // and keep bulletins de gratification without Salaire de base or Prime d'ancienneté.
+  // and keep bulletins de gratification without the lines that do not belong on them.
   await removeHourlyBaseSalaryForAllOrganizations();
   await removeCongesGratificationForAllOrganizations();
   await ensureGratificationBulletinsForAllOrganizations();
+  await ensureGratificationFormulasForAllOrganizations();
   const organizations = await db.organization.findMany({ select: { id: true } });
   for (const organization of organizations) {
     if (!rolledOut().has(organization.id)) await ensurePayrollRollout(organization.id);

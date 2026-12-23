@@ -656,6 +656,8 @@ model PayslipLine {
   section        LineSection
   base           Decimal?    @db.Decimal(16, 6)
   rate           Decimal?    @db.Decimal(16, 6)
+  /// Nombre used by the gratification formula BASE × TAUX × NOMBRE.
+  quantity       Decimal?    @db.Decimal(12, 4)
   amount         Decimal     @db.Decimal(16, 2)
   /// Optional arithmetic formula (BASE, RATE, and other line codes). When set, amount is derived from it.
   formula        String?

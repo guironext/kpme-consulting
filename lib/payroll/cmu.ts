@@ -1,6 +1,7 @@
 import "server-only";
 import { resolvePayslipSystemCodes, roundFcfa, D } from "@nova/payroll-engine";
 import { db } from "@/lib/db";
+import { isCmuEmployeePayslipLine } from "@/lib/labels";
 import { withClosedPayslipWriteTx } from "@/lib/payroll/closed-writes";
 import { toIsoDate } from "@/lib/format";
 import { loadRules } from "@/lib/payroll/service";
@@ -170,6 +171,7 @@ export async function ensurePayslipCmu(organizationId: string, payslipId: string
     where: { id: payslipId, organizationId },
     select: {
       id: true,
+      type: true,
       calcInput: true,
       period: { select: { status: true, year: true, month: true } },
     },
@@ -201,11 +203,21 @@ export async function ensurePayslipCmu(organizationId: string, payslipId: string
       select: { id: true, code: true, label: true, amount: true, note: true, sortOrder: true },
     });
     const employeeLines = lines.filter(
-      (line) => line.code === codes.CMU_EMPLOYEE || line.code === "3040" || (/\bcmu\b/i.test(line.label) && /salarial/i.test(line.label)),
+      (line) =>
+        line.code === codes.CMU_EMPLOYEE ||
+        isCmuEmployeePayslipLine(line) ||
+        (/\bcmu\b/i.test(line.label) && /salarial/i.test(line.label)),
     );
     const employerLines = lines.filter(
       (line) => line.code === codes.CMU_EMPLOYER || line.code === "3041" || (/\bcmu\b/i.test(line.label) && /patronal/i.test(line.label)),
     );
+
+    if (payslip.type === "GRATIFICATION" && employeeLines.length > 0) {
+      await tx.payslipLine.deleteMany({
+        where: { payslipId, organizationId, id: { in: employeeLines.map((line) => line.id) } },
+      });
+      changed = true;
+    }
 
     const sync = async (
       matches: typeof lines,
@@ -253,7 +265,9 @@ export async function ensurePayslipCmu(organizationId: string, payslipId: string
       }
     };
 
-    await sync(employeeLines, codes.CMU_EMPLOYEE, "CMU (part salariale)", "EMPLOYEE_CONTRIBUTION", employeeAmount, 101);
+    if (payslip.type !== "GRATIFICATION") {
+      await sync(employeeLines, codes.CMU_EMPLOYEE, "CMU (part salariale)", "EMPLOYEE_CONTRIBUTION", employeeAmount, 101);
+    }
     await sync(employerLines, codes.CMU_EMPLOYER, "CMU (part patronale)", "EMPLOYER_CONTRIBUTION", employerAmount, 304);
   });
 

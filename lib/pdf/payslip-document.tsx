@@ -26,6 +26,7 @@ export interface PayslipPdfData {
     section: string;
     base: string | null;
     rate: string | null;
+    quantity?: string | null;
     amount: string;
     note: string | null;
     /** Hors brut imposable : shown under the Non imposable rubrique when the amount is greater than 0. */
@@ -423,6 +424,7 @@ function mergeLines(lines: PayslipPdfData["lines"]): MergedRow[] {
       row.label = l.label;
     }
 
+    if (l.quantity) row.nombre = baseFmt(l.quantity);
     if (l.base) row.base = baseFmt(l.base);
     if (isGain) {
       if (l.rate) row.tauxS = rateFmt(l.rate);
