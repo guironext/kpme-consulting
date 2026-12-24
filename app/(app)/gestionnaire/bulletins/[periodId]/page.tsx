@@ -15,7 +15,7 @@ import { SubmitButton } from "@/components/ui/submit-button";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
 import { pathsFor } from "@/lib/auth/app-paths";
 import { requireRoleHome } from "@/lib/auth/role-home";
-import { db } from "@/lib/db";
+import { db, withDbRetry } from "@/lib/db";
 import { formatFcfa, periodLabel } from "@/lib/format";
 import { PAYSLIP_TYPES, payslipTypeTone, PERIOD_STATUS } from "@/lib/labels";
 import { ensurePeriodNationalContribution } from "@/lib/payroll/national-contribution";
@@ -33,6 +33,10 @@ export default async function GestionnairePeriodBulletinsPage({
 }: {
   params: Promise<{ periodId: string }>;
 }) {
+  return withDbRetry(() => loadGestionnairePeriodBulletinsPage(params));
+}
+
+async function loadGestionnairePeriodBulletinsPage(params: Promise<{ periodId: string }>) {
   const { periodId } = await params;
   const session = await requireRoleHome("PAYROLL_MANAGER");
   const paths = pathsFor(session.role);

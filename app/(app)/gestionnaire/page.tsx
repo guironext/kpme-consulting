@@ -19,7 +19,7 @@ import { GestionnaireCompanyBar } from "@/components/org/gestionnaire-company-ba
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { requireRoleHome } from "@/lib/auth/role-home";
-import { db } from "@/lib/db";
+import { db, withDbRetry } from "@/lib/db";
 import { formatDateTime, periodLabel } from "@/lib/format";
 import { PERIOD_STATUS } from "@/lib/labels";
 import { companyProfileCompleteness, toCompanyFormValues } from "@/lib/org/company-form";
@@ -57,6 +57,10 @@ export default function GestionnairePage() {
 }
 
 async function GestionnaireContent() {
+  return withDbRetry(() => loadGestionnaireContent());
+}
+
+async function loadGestionnaireContent() {
   const session = await requireRoleHome("PAYROLL_MANAGER");
   const orgId = session.organizationId;
   const firstName = session.displayName.split(" ")[0];

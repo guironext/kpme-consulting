@@ -12,7 +12,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/page";
 import { pathsFor } from "@/lib/auth/app-paths";
 import { requireRoleHome } from "@/lib/auth/role-home";
-import { db } from "@/lib/db";
+import { db, withDbRetry } from "@/lib/db";
 import { formatDateTime, formatFcfa, periodLabel } from "@/lib/format";
 import { PERIOD_STATUS } from "@/lib/labels";
 import { cn } from "@/lib/utils";
@@ -24,6 +24,10 @@ export const metadata = { title: "Bulletins de salaire" };
 
 /** Bulletins regroupés par cycle de paie — espace gestionnaire. */
 export default async function GestionnaireBulletinsPage() {
+  return withDbRetry(() => loadGestionnaireBulletinsPage());
+}
+
+async function loadGestionnaireBulletinsPage() {
   const session = await requireRoleHome("PAYROLL_MANAGER");
   const paths = pathsFor(session.role);
 
